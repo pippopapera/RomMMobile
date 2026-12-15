@@ -90,11 +90,9 @@ class MappingRepository @Inject constructor(
                 return@withContext Resolution.Resolved(save(platform.slug, name, MappingSource.DISCOVERED, count))
             }
             hits.size > 1 -> {
-                val candidates = hits.map { FolderCandidate(it.name, countFiles(gateway, it.name)) }
-                val preferred = map.preferredCandidates(platform.slug)
-                val pre = candidates.firstOrNull { c -> preferred.any { it.equals(c.relDir, true) } }
-                    ?: candidates.maxByOrNull { it.fileCount }!!
-                return@withContext Resolution.Ambiguous(candidates.sortedByDescending { it.fileCount }, pre.relDir)
+                val found = hits.map { FolderCandidate(it.name, countFiles(gateway, it.name)) }
+                val ranked = map.rankCandidates(platform.slug, launcher, found)
+                return@withContext Resolution.Ambiguous(ranked, ranked.first().relDir)
             }
         }
         val preset = map.presetFolder(platform.slug, launcher)
@@ -160,8 +158,9 @@ class MappingRepository @Inject constructor(
         return e.toModel()
     }
 
+    /** ES-DE drops a `systeminfo.txt` in every folder it creates: a folder holding only that is empty. */
     private fun countFiles(gw: FileGateway, relDir: String): Int =
-        runCatching { gw.list(relDir).size }.getOrDefault(0)
+        runCatching { gw.list(relDir).count { !it.name.equals("systeminfo.txt", ignoreCase = true) } }.getOrDefault(0)
 
     private fun FolderMappingEntity.toModel() = FolderMapping(platformSlug, relDir, source, fileCount)
 }

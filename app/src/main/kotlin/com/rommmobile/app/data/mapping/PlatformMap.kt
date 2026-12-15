@@ -88,6 +88,20 @@ class PlatformMap(private val file: PlatformMapFile) {
         "arcade" -> listOf("fbneo", "arcade", "mame")
         else -> emptyList()
     }
+
+    /**
+     * The folders matching a platform, best first; the first one is what the dialog preselects.
+     * Games already on disk decide. On a tie, the usual case on a fresh ES-DE install that creates
+     * every regional variant empty (`snes`, `sfc`, `snesna`), the order is [preferredCandidates],
+     * then the folder the launcher treats as the main one, then whatever the listing gave.
+     */
+    fun rankCandidates(slug: String, launcher: Launcher, candidates: List<FolderCandidate>): List<FolderCandidate> {
+        val order = (preferredCandidates(slug) + presetFolder(slug, launcher).name).map(::normalizeFolderName)
+        return candidates.sortedWith(
+            compareByDescending<FolderCandidate> { it.fileCount }
+                .thenBy { c -> order.indexOf(normalizeFolderName(c.relDir)).let { if (it < 0) order.size else it } },
+        )
+    }
 }
 
 data class PresetFolder(val name: String, val supported: Boolean, val fromEsde: Boolean)
