@@ -114,6 +114,7 @@ class SafFileGateway(private val context: Context, override val root: StorageRoo
         }
         // Clear a stale destination only now that the new content is complete on disk.
         childByName(relDir, name)?.let { existing ->
+            if (existing.isDir) { delete(relDir, tmpName); return false }
             runCatching { DocumentsContract.deleteDocument(resolver, DocumentsContract.buildDocumentUriUsingTree(treeUri, existing.docId)) }
         }
         val tmp = childByName(relDir, tmpName) ?: return false
@@ -138,6 +139,7 @@ class SafFileGateway(private val context: Context, override val root: StorageRoo
         val fromId = dirDocId(fromRelDir, create = false) ?: return false
         val toId = dirDocId(toRelDir, create = true) ?: return false
         childByName(toRelDir, name)?.let { existing ->
+            if (existing.isDir || child.isDir) return false
             runCatching { DocumentsContract.deleteDocument(resolver, DocumentsContract.buildDocumentUriUsingTree(treeUri, existing.docId)) }
         }
         // moveDocument is known to throw even when it succeeded: always re-check by listing.

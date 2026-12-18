@@ -64,6 +64,8 @@ class DownloadEngine @Inject constructor(
     private data class Running(val job: Job, val task: DownloadTask)
     private val running = ConcurrentHashMap<Long, Running>()
     private val schedulerLock = Mutex()
+    // Manual retries and new enqueues share one check-and-insert critical section.
+    internal val queueLock = Mutex()
     @Volatile private var stopRequested = false
 
     /** Called at process start: anything that was mid-flight is queued again from its byte offset. */
@@ -249,8 +251,15 @@ class DownloadEngine @Inject constructor(
     }
 
     fun retry(id: Long) = scope.launch(Dispatchers.IO) {
-        val e = dao.byId(id) ?: return@launch
-        dao.upsert(e.copy(state = DownloadState.PENDING, error = null, attempt = 0, notBefore = 0, updatedAt = System.currentTimeMillis()))
+        queueLock.withLock {
+            val e = dao.byId(id) ?: return@launch
+            if (e.state != DownloadState.FAILED && e.state != DownloadState.CANCELLED) return@launch
+            if (dao.observeOpenForRom(e.romId).first().isNotEmpty() || dao.hasOpenTarget(e.targetRelDir, e.fileName)) {
+                dao.setState(id, DownloadState.FAILED, "duplicate_rom")
+                return@launch
+            }
+            dao.upsert(e.copy(state = DownloadState.PENDING, error = null, attempt = 0, notBefore = 0, updatedAt = System.currentTimeMillis()))
+        }
         _progress.update { it - id }
         kick()
     }

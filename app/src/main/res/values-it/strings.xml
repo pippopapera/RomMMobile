@@ -79,8 +79,11 @@
     <string name="folder_name_label">Nome cartella</string>
     <string name="folder_ambiguous_title">Più cartelle corrispondono a %s</string>
     <string name="folder_ambiguous_body">Scegli quella che usa il tuo frontend. La più popolata è preselezionata.</string>
-    <string name="redownload_title">Già presente sul device</string>
-    <string name="redownload_body">“%s” è già installato. Vuoi scaricarlo di nuovo? Se il nome è cambiato, il vecchio file resterà nella cartella.</string>
+    <string name="redownload_title">Gioco già installato</string>
+    <string name="redownload_body">Vuoi sostituire “%s”? Il file manterrà il nome attuale.</string>
+    <string name="redownload_archive">Vuoi sostituire i file di questo gioco in “%s”? I nomi rimarranno invariati.</string>
+    <string name="redownload_replace">Sostituisci</string>
+    <string name="rom_check_local">Download bloccato per evitare doppioni. Controlla la libreria locale e la coda.</string>
     <string name="toast_enqueued">→ %s</string>
     <string name="toast_already_queued">Già in coda</string>
     <string name="toast_no_root">Nessuna cartella ROM scelta. Impostala nelle Impostazioni.</string>

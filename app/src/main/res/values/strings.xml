@@ -85,7 +85,10 @@
     <string name="folder_ambiguous_title">Several folders match %s</string>
     <string name="folder_ambiguous_body">Pick the one your frontend uses. The most populated one is preselected.</string>
     <string name="redownload_title">Already on the device</string>
-    <string name="redownload_body">“%s” is already installed. Download it again? If the name has changed, the old file will stay in the folder.</string>
+    <string name="redownload_body">Replace “%s”? The file will keep its current name.</string>
+    <string name="redownload_archive">Replace this game’s files in “%s”? Their names will stay the same.</string>
+    <string name="redownload_replace">Replace</string>
+    <string name="rom_check_local">Download blocked to prevent duplicates. Check the local library and download queue.</string>
     <string name="toast_enqueued">→ %s</string>
     <string name="toast_already_queued">Already in the queue</string>
     <string name="toast_no_root">No ROM folder chosen. Set it in Settings.</string>

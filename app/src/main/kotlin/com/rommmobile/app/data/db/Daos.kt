@@ -154,8 +154,8 @@ interface LocalFileDao {
     @Query("SELECT platformSlug, COUNT(*) AS count, SUM(sizeBytes) AS bytes FROM local_files GROUP BY platformSlug")
     fun observeSummary(): Flow<List<LocalSummaryRow>>
 
-    @Query("SELECT COUNT(*) FROM local_files WHERE platformSlug = :slug AND nameKey = :nameKey")
-    suspend fun countByKey(slug: String, nameKey: String): Int
+    @Query("SELECT * FROM local_files WHERE platformSlug = :slug AND fileName = :fileName COLLATE NOCASE LIMIT 1")
+    suspend fun byFileName(slug: String, fileName: String): LocalFileEntity?
 
     @Query("SELECT * FROM local_files WHERE platformSlug = :slug AND nameKey = :nameKey")
     suspend fun byKey(slug: String, nameKey: String): List<LocalFileEntity>

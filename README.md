@@ -38,11 +38,13 @@ RomMMobile **does not launch games**: that is your frontend's job. The app gets 
 
 You can change the naming option in **Settings → Downloads**. Original names keep region, revision and patch tags. The setting affects newly queued downloads. Existing files and the names of files inside archives stay unchanged.
 
+For installed games, **Download again** asks for confirmation and keeps the file name already on your device. If RomMMobile finds multiple copies or cannot determine which files to replace, it stops the download and asks you to check the folder.
+
 ## Updates
 
 Starting with 1.0.5, RomMMobile checks GitHub for stable releases when you open the home screen, at most once every 24 hours. Go to **Settings → App updates** to switch off automatic checks or select **Check for updates**. You can also check from the first page of the setup wizard.
 
-Choose **Download** to fetch the APK. The app verifies the size, SHA-256 digest, package name, version and signing certificates. If Android asks, enable **Allow from this source** for RomMMobile, return to the app and confirm the update. If you have an older version, first install the 1.0.5 APK over it.
+Choose **Download** to fetch the APK. The app verifies the size, SHA-256 digest, package name, version and signing certificates. If Android asks, enable **Allow from this source** for RomMMobile, return to the app and confirm the update. If you're running a version earlier than 1.0.5, install the latest APK over it manually.
 
 ## Gamepad controls
 
@@ -96,7 +98,7 @@ Stack: Kotlin 2.3, Jetpack Compose, Hilt, Room, Paging 3, DataStore, Coil 3, OkH
 
 ## Status
 
-Version **1.0.5**, under active development. Working: library, installed shelf, downloads, folder mapping, firmware, gamepad navigation. Not yet: writing `gamelist.xml` for the frontend, syncing collections and save files.
+Version **1.0.6**, under active development. The library, installed games, downloads, folder mapping, firmware and gamepad navigation are available. Writing `gamelist.xml` for the frontend and syncing collections and save files are still planned.
 
 Bug reports and ideas: open an issue on this repository. If you see a three-headed monkey behind you, attach a screenshot.
 

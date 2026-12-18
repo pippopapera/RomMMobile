@@ -30,7 +30,7 @@ import com.rommmobile.app.core.design.gamepadFocusRing
 import com.rommmobile.app.core.design.gamepadFocusRow
 import com.rommmobile.app.core.design.gamepadTextField
 import com.rommmobile.app.data.mapping.Resolution
-import com.rommmobile.app.data.repo.Rom
+import com.rommmobile.app.data.repo.RomReplacement
 
 /** The one question the user ever sees about folders, once per platform. */
 @Composable
@@ -105,14 +105,16 @@ fun FolderDialog(
 }
 
 @Composable
-fun RedownloadDialog(rom: Rom, onConfirm: () -> Unit, onDismiss: () -> Unit) {
+fun RedownloadDialog(target: RomReplacement, onConfirm: () -> Unit, onDismiss: () -> Unit) {
     RommDialog(
         onDismissRequest = onDismiss,
         title = stringResource(R.string.redownload_title),
-        confirmText = stringResource(R.string.action_download_again),
+        confirmText = stringResource(R.string.redownload_replace),
         onConfirm = onConfirm,
+        destructive = true,
         focusConfirm = false,
     ) {
-        Text(stringResource(R.string.redownload_body, rom.name), style = MaterialTheme.typography.bodyMedium)
+        val body = if (target.names.size == 1) R.string.redownload_body else R.string.redownload_archive
+        Text(stringResource(body, target.displayPath), style = MaterialTheme.typography.bodyMedium)
     }
 }

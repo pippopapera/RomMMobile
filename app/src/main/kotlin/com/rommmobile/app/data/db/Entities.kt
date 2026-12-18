@@ -75,7 +75,7 @@ data class DownloadEntity(
     val title: String,
     val platformSlug: String,
     val platformName: String,
-    /** Final file name in the destination; may be refined from Content-Disposition. */
+    /** Final file name, fixed when the download is queued. */
     val fileName: String,
     val url: String,
     /** Destination directory relative to the storage root, e.g. `snes` or `psx/Final Fantasy VII`. */
@@ -100,6 +100,8 @@ data class DownloadEntity(
     val completedAt: Long?,
     /** Stable library key even when the file is saved under a title or a nested name. */
     val sourceNameKey: String? = null,
+    /** Exact files confirmed by the user. A retry must not replace a different installation. */
+    val replacementJson: String? = null,
 )
 
 /** Index of files physically present in mapped folders, keyed by normalized name. */

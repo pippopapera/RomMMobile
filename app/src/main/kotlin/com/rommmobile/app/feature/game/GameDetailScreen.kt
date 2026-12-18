@@ -6,6 +6,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
@@ -137,8 +138,8 @@ class GameViewModel @Inject constructor(
         }
     }
 
-    fun download(force: Boolean = false) = viewModelScope.launch {
-        (state.value as? GameUiState.Ready)?.rom?.let { enqueue.enqueue(it, force) }
+    fun download() = viewModelScope.launch {
+        (state.value as? GameUiState.Ready)?.rom?.let { enqueue.enqueue(it) }
     }
 
     /** Removes the game from this device only. The copy on RomM is never touched. */
@@ -177,7 +178,6 @@ fun GameDetailScreen(romId: Int, onBack: () -> Unit, onOpenGame: (Int) -> Unit, 
                     progress = progress,
                     horizontal = layout.isShort || layout.widthDp >= 600,
                     onDownload = { vm.download() },
-                    onDownloadAgain = { vm.download(force = true) },
                     onUninstall = { confirmUninstall = s.rom },
                     onOpenGame = onOpenGame,
                 )
@@ -198,8 +198,8 @@ fun GameDetailScreen(romId: Int, onBack: () -> Unit, onOpenGame: (Int) -> Unit, 
             onDismiss = vm.enqueue::dismiss,
         )
     }
-    redownload?.let { rom ->
-        RedownloadDialog(rom = rom, onConfirm = { vm.viewModelScope.launch { vm.enqueue.confirmRedownload() } }, onDismiss = vm.enqueue::dismissRedownload)
+    redownload?.let { request ->
+        RedownloadDialog(target = request.target, onConfirm = { vm.viewModelScope.launch { vm.enqueue.confirmRedownload() } }, onDismiss = vm.enqueue::dismissRedownload)
     }
     confirmUninstall?.let { rom ->
         UninstallDialog(rom = rom, onConfirm = { confirmUninstall = null; vm.uninstall() }, onDismiss = { confirmUninstall = null })
@@ -227,7 +227,6 @@ private fun DetailBody(
     progress: DownloadProgress?,
     horizontal: Boolean,
     onDownload: () -> Unit,
-    onDownloadAgain: () -> Unit,
     onUninstall: () -> Unit,
     onOpenGame: (Int) -> Unit,
 ) {
@@ -240,7 +239,7 @@ private fun DetailBody(
         }
     }
     val info: @Composable () -> Unit = {
-        InfoColumn(rom, present, progress, onDownload, onDownloadAgain, onUninstall, onOpenGame)
+        InfoColumn(rom, present, progress, onDownload, onUninstall, onOpenGame)
     }
     if (horizontal) {
         Row(Modifier.fillMaxSize().padding(layout.padding)) {
@@ -263,7 +262,6 @@ private fun InfoColumn(
     present: Boolean,
     progress: DownloadProgress?,
     onDownload: () -> Unit,
-    onDownloadAgain: () -> Unit,
     onUninstall: () -> Unit,
     onOpenGame: (Int) -> Unit,
 ) {
@@ -300,8 +298,12 @@ private fun InfoColumn(
     }
     Spacer(Modifier.height(12.dp))
 
-    // ---- action row ----
-    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+    // A short screen can leave less width than the three actions need together.
+    FlowRow(
+        itemVerticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
         when {
             progress != null && !progress.state.isTerminal -> {
                 val label = when (progress.state) {
@@ -329,7 +331,7 @@ private fun InfoColumn(
                     Spacer(Modifier.width(6.dp))
                     Text(stringResource(R.string.action_uninstall))
                 }
-                TextButton(onClick = onDownloadAgain, modifier = Modifier.gamepadFocusRing(PillShape)) {
+                TextButton(onClick = onDownload, modifier = Modifier.gamepadFocusRing(PillShape)) {
                     Text(stringResource(R.string.action_download_again))
                 }
             }

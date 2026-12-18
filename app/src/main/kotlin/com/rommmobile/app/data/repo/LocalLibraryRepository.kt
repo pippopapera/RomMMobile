@@ -61,12 +61,22 @@ class LocalLibraryRepository @Inject constructor(
     fun allFiles(): Flow<List<LocalFileEntity>> = dao.observeAll()
     fun summary(): Flow<List<LocalSummaryRow>> = dao.observeSummary()
 
-    suspend fun isPresent(rom: Rom): Boolean = dao.countByKey(rom.platformSlug, rom.nameKey) > 0
-
-    suspend fun ownsFile(slug: String, key: String, dir: String, fileName: String): Boolean =
-        entriesFor(slug, key).any {
-            !it.isDirectory && it.relPath.equals("$dir/$fileName".trimStart('/'), ignoreCase = true)
+    /** Ignore stale index rows if a frontend removed a game outside RomMMobile. */
+    internal suspend fun installation(
+        gateway: FileGateway, slug: String, key: String, dir: String, name: String, extract: Boolean,
+    ): Installation =
+        withContext(Dispatchers.IO) {
+            val entries = dao.byKey(slug, key).filter { gateway.exists(it.relPath.substringBeforeLast('/', ""), it.fileName) }
+            val folder = entries.singleOrNull()?.takeIf { extract && it.isDirectory && it.relPath == dir && it.downloadedByApp }
+            val files = if (folder != null) {
+                gateway.list(dir).map { f ->
+                    folder.copy(fileName = f.name, relPath = path(dir, f.name), isDirectory = f.isDirectory)
+                }
+            } else entries
+            installationFor(gateway.root.serialize(), dir, name, extract, files)
         }
+
+    internal suspend fun indexedFile(slug: String, name: String) = dao.byFileName(slug, name)
 
     /**
      * Rebuilds the whole index. [extraDirs] carries slug -> folders for platforms that have no

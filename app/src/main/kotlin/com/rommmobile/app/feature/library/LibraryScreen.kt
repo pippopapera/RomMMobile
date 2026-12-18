@@ -660,8 +660,8 @@ fun LibraryContent(
     pending?.let { p ->
         FolderDialog(pending = p, onCreate = vm::confirmCreateFolder, onChoose = vm::chooseFolder, onDismiss = vm.enqueue::dismiss)
     }
-    redownload?.let { rom ->
-        RedownloadDialog(rom = rom, onConfirm = { vm.confirmRedownload() }, onDismiss = vm.enqueue::dismissRedownload)
+    redownload?.let { request ->
+        RedownloadDialog(target = request.target, onConfirm = { vm.confirmRedownload() }, onDismiss = vm.enqueue::dismissRedownload)
     }
     if (confirmBulk) {
         val count = picked.size

@@ -38,6 +38,8 @@ RomMMobile **non lancia i giochi**: a quello ci pensa il tuo frontend. L'app si 
 
 Puoi cambiare la scelta in **Impostazioni → Download**. Il nome originale conserva regione, revisione e indicazioni sulle patch. La scelta vale per i nuovi download in coda. I file già presenti e i nomi dei file dentro gli archivi restano invariati.
 
+Se il gioco è già installato, **Scarica di nuovo** chiede conferma e mantiene il nome del file presente sul dispositivo. Se trova più copie o non riesce a identificare con certezza i file da sostituire, RomMMobile blocca il download e invita a controllare la cartella.
+
 ## Aggiornamenti
 
 Dalla 1.0.5, RomMMobile controlla le release stabili su GitHub quando apri la schermata principale, al massimo una volta ogni 24 ore. In **Impostazioni → Aggiornamenti app** puoi disattivare il controllo automatico o scegliere **Cerca aggiornamenti**. Il pulsante è disponibile anche nella prima schermata della configurazione iniziale.
@@ -96,7 +98,7 @@ Stack: Kotlin 2.3, Jetpack Compose, Hilt, Room, Paging 3, DataStore, Coil 3, OkH
 
 ## Stato
 
-Versione **1.0.5**, in sviluppo attivo. Funzionano libreria, installati, download, mapping cartelle, firmware e navigazione da pad. Non ancora fatto: scrittura di `gamelist.xml` per il frontend, sincronizzazione di collezioni e salvataggi.
+Versione **1.0.6**, in sviluppo attivo. Sono disponibili libreria, giochi installati, download, associazione delle cartelle, firmware e navigazione da pad. Restano da implementare la scrittura di `gamelist.xml` per il frontend e la sincronizzazione di collezioni e salvataggi.
 
 Segnalazioni e proposte: apri una issue su questo repository. Se vedi una scimmia a tre teste dietro di te, allega uno screenshot.
 

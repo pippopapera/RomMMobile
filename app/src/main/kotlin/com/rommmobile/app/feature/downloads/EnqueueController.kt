@@ -10,6 +10,7 @@ import com.rommmobile.app.data.repo.DownloadRepository
 import com.rommmobile.app.data.repo.EnqueueResult
 import com.rommmobile.app.data.repo.Platform
 import com.rommmobile.app.data.repo.Rom
+import com.rommmobile.app.data.repo.RomReplacement
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -33,15 +34,17 @@ class EnqueueController @Inject constructor(
     private val _pending = MutableStateFlow<PendingFolder?>(null)
     val pending: StateFlow<PendingFolder?> = _pending.asStateFlow()
 
-    private val _confirmRedownload = MutableStateFlow<Rom?>(null)
+    private val _confirmRedownload = MutableStateFlow<EnqueueResult.ConfirmReplacement?>(null)
     /** Set when the game is already on the device; the UI asks before downloading again. */
-    val confirmRedownload: StateFlow<Rom?> = _confirmRedownload.asStateFlow()
+    val confirmRedownload = _confirmRedownload.asStateFlow()
 
-    suspend fun enqueue(rom: Rom, force: Boolean = false) {
-        when (val r = downloads.enqueueRom(rom, force)) {
+    suspend fun enqueue(rom: Rom, approved: RomReplacement? = null) {
+        when (val r = downloads.enqueueRom(rom, approved)) {
             is EnqueueResult.Enqueued -> toaster.show(context.getString(R.string.toast_enqueued, r.relDir))
             EnqueueResult.AlreadyQueued -> toaster.show(context.getString(R.string.toast_already_queued))
-            EnqueueResult.AlreadyPresent -> _confirmRedownload.value = rom
+            is EnqueueResult.ConfirmReplacement -> _confirmRedownload.value = r
+            EnqueueResult.AlreadyPresent, EnqueueResult.CheckLocalFiles ->
+                toaster.show(context.getString(R.string.rom_check_local), isError = true)
             EnqueueResult.MissingName -> toaster.show(context.getString(R.string.rom_name_missing), isError = true)
             EnqueueResult.NameTaken -> toaster.show(context.getString(R.string.rom_name_taken), isError = true)
             is EnqueueResult.NeedsFolder -> _pending.value = PendingFolder(rom, r.platform, r.resolution)
@@ -51,9 +54,9 @@ class EnqueueController @Inject constructor(
     }
 
     suspend fun confirmRedownload() {
-        val rom = _confirmRedownload.value ?: return
+        val request = _confirmRedownload.value ?: return
         _confirmRedownload.value = null
-        enqueue(rom, force = true)
+        enqueue(request.rom, request.target)
     }
 
     fun dismissRedownload() { _confirmRedownload.value = null }

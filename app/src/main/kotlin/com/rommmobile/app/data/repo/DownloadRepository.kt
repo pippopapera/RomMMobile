@@ -13,7 +13,8 @@ import com.rommmobile.app.data.prefs.SettingsStore
 import com.rommmobile.app.feature.downloads.engine.DownloadEngine
 import com.rommmobile.app.feature.downloads.engine.DownloadProgress
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.sync.Mutex
+import kotlinx.serialization.encodeToString
+import kotlinx.serialization.json.Json
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.flow.Flow
@@ -26,6 +27,8 @@ sealed interface EnqueueResult {
     data class Enqueued(val id: Long, val relDir: String) : EnqueueResult
     data object AlreadyQueued : EnqueueResult
     data object AlreadyPresent : EnqueueResult
+    data class ConfirmReplacement(val rom: Rom, val target: RomReplacement) : EnqueueResult
+    data object CheckLocalFiles : EnqueueResult
     data object MissingName : EnqueueResult
     data object NameTaken : EnqueueResult
     data class NeedsFolder(val platform: Platform, val resolution: Resolution) : EnqueueResult
@@ -50,20 +53,28 @@ class DownloadRepository @Inject constructor(
     fun observeOpen(): Flow<List<DownloadEntity>> = dao.observeOpen()
     fun observeOpenForRom(romId: Int): Flow<List<DownloadEntity>> = dao.observeOpenForRom(romId)
     suspend fun recent(limit: Int) = dao.recent(limit)
-    private val enqueueLock = Mutex()
+
 
     /**
      * The "press download, done" path. Returns [EnqueueResult.NeedsFolder] only when the
      * platform has no folder yet, which the UI resolves with a single confirmation.
      */
-    suspend fun enqueueRom(rom: Rom, force: Boolean = false): EnqueueResult {
+    suspend fun enqueueRom(rom: Rom, approved: RomReplacement? = null): EnqueueResult {
         serverStore.config.value.activeUrl ?: return EnqueueResult.NotConfigured
         // Paged lists omit files. Fetch details only for the item being downloaded.
         val source = if (!rom.hasMultipleFiles && rom.files.isEmpty()) roms.detail(rom.id).getOrNull() ?: rom else rom
-        return enqueueLock.withLock { enqueueResolved(source, force) }
+        return engine.queueLock.withLock {
+            try {
+                enqueueResolved(source, approved)
+            } catch (_: SecurityException) {
+                EnqueueResult.NoRoot
+            } catch (_: java.io.IOException) {
+                EnqueueResult.NoRoot
+            }
+        }
     }
 
-    private suspend fun enqueueResolved(rom: Rom, force: Boolean): EnqueueResult {
+    private suspend fun enqueueResolved(rom: Rom, approved: RomReplacement?): EnqueueResult {
         if (dao.observeOpenForRom(rom.id).first().isNotEmpty()) return EnqueueResult.AlreadyQueued
         val platform = platforms.byId(rom.platformId) ?: Platform(rom.platformId, rom.platformSlug, rom.platformSlug, rom.platformName, 0, 0, 0)
         val relDir = when (val res = mapping.resolve(platform)) {
@@ -72,13 +83,13 @@ class DownloadRepository @Inject constructor(
             else -> return EnqueueResult.NeedsFolder(platform, res)
         }
         val s = settings.snapshot()
-        val fileName = rom.downloadFileName(s.preserveRomNames) ?: return EnqueueResult.MissingName
-        if (!force && localLibrary.isPresent(rom)) return EnqueueResult.AlreadyPresent
+        val requested = rom.downloadFileName(s.preserveRomNames) ?: return EnqueueResult.MissingName
         val folderPerGame = rom.hasMultipleFiles && rom.platformSlug in s.folderPerGameSlugs
         val targetRelDir = if (folderPerGame) "$relDir/${sanitizeFolder(rom.fsNameNoExt)}" else relDir
-        val ext = fileName.substringAfterLast('.', "").lowercase()
+        val ext = requested.substringAfterLast('.', "").lowercase()
         val extract = when {
             rom.hasMultipleFiles -> true // server-made zip with the .m3u: must be unpacked to be playable
+            ext != "zip" && ext != "7z" -> false
             // An arcade zip IS the romset: MAME/FBNeo load it as one file and unpacking breaks
             // the game. The user's per-platform override still wins over this default.
             rom.platformSlug in NEVER_EXTRACT_SLUGS -> s.extractOverrides[rom.platformSlug] ?: false
@@ -86,21 +97,36 @@ class DownloadRepository @Inject constructor(
             ext == "7z" -> s.extractOverrides[rom.platformSlug] ?: s.autoExtract7z
             else -> false
         }
-        if (!extract || ext !in setOf("zip", "7z")) {
-            if (dao.hasOpenTarget(targetRelDir, fileName)) return EnqueueResult.NameTaken
-            val gateway = mapping.gateway() ?: return EnqueueResult.NoRoot
-            val exists = try {
-                withContext(Dispatchers.IO) { gateway.exists(targetRelDir, fileName) }
-            } catch (_: SecurityException) {
-                return EnqueueResult.NoRoot
-            } catch (_: java.io.IOException) {
-                return EnqueueResult.NoRoot
+        val gateway = mapping.gateway() ?: return EnqueueResult.NoRoot
+        val installed = localLibrary.installation(gateway, rom.platformSlug, rom.nameKey, targetRelDir, requested, extract)
+        val other = rom.downloadFileName(!s.preserveRomNames)
+        val fileName = when (installed) {
+            Installation.Ambiguous -> return EnqueueResult.CheckLocalFiles
+            Installation.Absent -> {
+                if (approved != null) return EnqueueResult.CheckLocalFiles
+                // A manual copy or a database rebuild may have lost the source key.
+                // Never infer ownership from a title shared by several variants.
+                if (!extract && other != null && other != requested &&
+                    withContext(Dispatchers.IO) { gateway.exists(targetRelDir, other) }
+                ) {
+                    val indexed = localLibrary.indexedFile(rom.platformSlug, other)
+                    if (indexed?.downloadedByApp != true || indexed.relPath != path(targetRelDir, other) ||
+                        indexed.nameKey == Rom.nameKeyOf(other))
+                        return EnqueueResult.CheckLocalFiles
+                }
+                requested
             }
-            if (exists) {
-                if (!localLibrary.ownsFile(rom.platformSlug, rom.nameKey, targetRelDir, fileName)) return EnqueueResult.NameTaken
-                if (!force) return EnqueueResult.AlreadyPresent
+            is Installation.Present -> {
+                // A legacy index key alone may match a sibling revision such as v1.1.zip.
+                if (!extract && installed.replacement.names.single() !in listOf(requested, other))
+                    return EnqueueResult.CheckLocalFiles
+                if (approved != installed.replacement) return EnqueueResult.ConfirmReplacement(rom, installed.replacement)
+                if (extract) requested else approved.names.single()
             }
         }
+        if (dao.hasOpenTarget(targetRelDir, fileName)) return EnqueueResult.NameTaken
+        if (!extract && approved == null && withContext(Dispatchers.IO) { gateway.exists(targetRelDir, fileName) })
+            return EnqueueResult.NameTaken
         // A completed queue row can outlive a file deleted from the device.
         dao.byRomAndName(rom.id, fileName)?.let { dao.delete(it.id) }
         // Relative on purpose: the host is resolved when the download actually runs, so a queue
@@ -116,6 +142,7 @@ class DownloadRepository @Inject constructor(
                 kind = DownloadKind.ROM,
                 romId = rom.id,
                 sourceNameKey = rom.nameKey,
+                replacementJson = approved?.let { Json.encodeToString(it) },
                 title = rom.name,
                 platformSlug = rom.platformSlug,
                 platformName = rom.platformName,
