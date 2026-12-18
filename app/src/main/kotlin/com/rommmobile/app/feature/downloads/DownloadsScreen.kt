@@ -126,6 +126,7 @@ fun downloadErrorText(context: Context, code: String?): String = when {
     code == "no_root" -> context.getString(R.string.dl_err_no_root)
     code == "no_space" -> context.getString(R.string.dl_err_no_space)
     code == "hash_mismatch" -> context.getString(R.string.dl_err_hash)
+    code == "name_taken" -> context.getString(R.string.rom_name_taken)
     code == "truncated" || code == "range_reset" -> context.getString(R.string.dl_err_truncated)
     code == "move_failed" || code == "move_size_mismatch" || code == "cannot_create_dir" -> context.getString(R.string.dl_err_move)
     code == "http_401" || code == "http_403" -> context.getString(R.string.dl_err_auth)

@@ -113,6 +113,6 @@ fun RedownloadDialog(rom: Rom, onConfirm: () -> Unit, onDismiss: () -> Unit) {
         onConfirm = onConfirm,
         focusConfirm = false,
     ) {
-        Text(stringResource(R.string.redownload_body, rom.fsName), style = MaterialTheme.typography.bodyMedium)
+        Text(stringResource(R.string.redownload_body, rom.name), style = MaterialTheme.typography.bodyMedium)
     }
 }

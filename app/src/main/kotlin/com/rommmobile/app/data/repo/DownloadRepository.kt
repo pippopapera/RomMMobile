@@ -12,10 +12,13 @@ import com.rommmobile.app.data.mapping.Resolution
 import com.rommmobile.app.data.prefs.SettingsStore
 import com.rommmobile.app.feature.downloads.engine.DownloadEngine
 import com.rommmobile.app.feature.downloads.engine.DownloadProgress
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.first
-import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -23,6 +26,8 @@ sealed interface EnqueueResult {
     data class Enqueued(val id: Long, val relDir: String) : EnqueueResult
     data object AlreadyQueued : EnqueueResult
     data object AlreadyPresent : EnqueueResult
+    data object MissingName : EnqueueResult
+    data object NameTaken : EnqueueResult
     data class NeedsFolder(val platform: Platform, val resolution: Resolution) : EnqueueResult
     data object NoRoot : EnqueueResult
     data object NotConfigured : EnqueueResult
@@ -37,6 +42,7 @@ class DownloadRepository @Inject constructor(
     private val serverStore: ServerStore,
     private val localLibrary: LocalLibraryRepository,
     private val platforms: PlatformRepository,
+    private val roms: RomRepository,
     private val log: FileLogger,
 ) {
     val progress: StateFlow<Map<Long, DownloadProgress>> get() = engine.progress
@@ -44,31 +50,30 @@ class DownloadRepository @Inject constructor(
     fun observeOpen(): Flow<List<DownloadEntity>> = dao.observeOpen()
     fun observeOpenForRom(romId: Int): Flow<List<DownloadEntity>> = dao.observeOpenForRom(romId)
     suspend fun recent(limit: Int) = dao.recent(limit)
+    private val enqueueLock = Mutex()
 
     /**
      * The "press download, done" path. Returns [EnqueueResult.NeedsFolder] only when the
      * platform has no folder yet, which the UI resolves with a single confirmation.
      */
     suspend fun enqueueRom(rom: Rom, force: Boolean = false): EnqueueResult {
-        val base = serverStore.config.value.activeUrl ?: return EnqueueResult.NotConfigured
+        serverStore.config.value.activeUrl ?: return EnqueueResult.NotConfigured
+        // Paged lists omit files. Fetch details only for the item being downloaded.
+        val source = if (!rom.hasMultipleFiles && rom.files.isEmpty()) roms.detail(rom.id).getOrNull() ?: rom else rom
+        return enqueueLock.withLock { enqueueResolved(source, force) }
+    }
+
+    private suspend fun enqueueResolved(rom: Rom, force: Boolean): EnqueueResult {
+        if (dao.observeOpenForRom(rom.id).first().isNotEmpty()) return EnqueueResult.AlreadyQueued
         val platform = platforms.byId(rom.platformId) ?: Platform(rom.platformId, rom.platformSlug, rom.platformSlug, rom.platformName, 0, 0, 0)
         val relDir = when (val res = mapping.resolve(platform)) {
             is Resolution.Resolved -> res.mapping.relDir
             Resolution.NoRoot -> return EnqueueResult.NoRoot
             else -> return EnqueueResult.NeedsFolder(platform, res)
         }
-        val fileName = rom.downloadFileName
-        if (!force && localLibrary.isPresent(rom.platformSlug, rom.fsName)) return EnqueueResult.AlreadyPresent
-
-        dao.byRomAndName(rom.id, fileName)?.let { existing ->
-            when {
-                !existing.state.isTerminal -> return EnqueueResult.AlreadyQueued
-                existing.state == DownloadState.COMPLETED && !force -> return EnqueueResult.AlreadyPresent
-                else -> dao.delete(existing.id)
-            }
-        }
-
         val s = settings.snapshot()
+        val fileName = rom.downloadFileName(s.preserveRomNames) ?: return EnqueueResult.MissingName
+        if (!force && localLibrary.isPresent(rom)) return EnqueueResult.AlreadyPresent
         val folderPerGame = rom.hasMultipleFiles && rom.platformSlug in s.folderPerGameSlugs
         val targetRelDir = if (folderPerGame) "$relDir/${sanitizeFolder(rom.fsNameNoExt)}" else relDir
         val ext = fileName.substringAfterLast('.', "").lowercase()
@@ -81,6 +86,23 @@ class DownloadRepository @Inject constructor(
             ext == "7z" -> s.extractOverrides[rom.platformSlug] ?: s.autoExtract7z
             else -> false
         }
+        if (!extract || ext !in setOf("zip", "7z")) {
+            if (dao.hasOpenTarget(targetRelDir, fileName)) return EnqueueResult.NameTaken
+            val gateway = mapping.gateway() ?: return EnqueueResult.NoRoot
+            val exists = try {
+                withContext(Dispatchers.IO) { gateway.exists(targetRelDir, fileName) }
+            } catch (_: SecurityException) {
+                return EnqueueResult.NoRoot
+            } catch (_: java.io.IOException) {
+                return EnqueueResult.NoRoot
+            }
+            if (exists) {
+                if (!localLibrary.ownsFile(rom.platformSlug, rom.nameKey, targetRelDir, fileName)) return EnqueueResult.NameTaken
+                if (!force) return EnqueueResult.AlreadyPresent
+            }
+        }
+        // A completed queue row can outlive a file deleted from the device.
+        dao.byRomAndName(rom.id, fileName)?.let { dao.delete(it.id) }
         // Relative on purpose: the host is resolved when the download actually runs, so a queue
         // built on the LAN still works after the app falls back to the remote address.
         val url = "api/roms/${rom.id}/content/" + java.net.URLEncoder.encode(rom.fsName, "UTF-8").replace("+", "%20")
@@ -93,6 +115,7 @@ class DownloadRepository @Inject constructor(
             DownloadEntity(
                 kind = DownloadKind.ROM,
                 romId = rom.id,
+                sourceNameKey = rom.nameKey,
                 title = rom.name,
                 platformSlug = rom.platformSlug,
                 platformName = rom.platformName,
@@ -127,7 +150,7 @@ class DownloadRepository @Inject constructor(
 
     /** BIOS files go to RetroArch/system (configurable), never into platform folders. */
     suspend fun enqueueFirmware(firmwareId: Int, fileName: String, sizeBytes: Long, md5: String?, sha1: String?, crc: String?, platformName: String): EnqueueResult {
-        val base = serverStore.config.value.activeUrl ?: return EnqueueResult.NotConfigured
+        serverStore.config.value.activeUrl ?: return EnqueueResult.NotConfigured
         val s = settings.snapshot()
         val root = s.storageRoot as? StorageRoot.Direct ?: return EnqueueResult.NoRoot
         val biosDir = s.biosPath?.takeIf { it.isNotBlank() } ?: (root.path.substringBeforeLast('/') + "/RetroArch/system")

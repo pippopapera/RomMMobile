@@ -80,7 +80,7 @@
     <string name="folder_ambiguous_title">Più cartelle corrispondono a %s</string>
     <string name="folder_ambiguous_body">Scegli quella che usa il tuo frontend. La più popolata è preselezionata.</string>
     <string name="redownload_title">Già presente sul device</string>
-    <string name="redownload_body">“%s” è già nella cartella della piattaforma. Lo scarico di nuovo sovrascrivendolo?</string>
+    <string name="redownload_body">“%s” è già installato. Vuoi scaricarlo di nuovo? Se il nome è cambiato, il vecchio file resterà nella cartella.</string>
     <string name="toast_enqueued">→ %s</string>
     <string name="toast_already_queued">Già in coda</string>
     <string name="toast_no_root">Nessuna cartella ROM scelta. Impostala nelle Impostazioni.</string>
@@ -170,6 +170,15 @@
     <string name="settings_downloads">Download</string>
     <string name="settings_concurrency">Download in parallelo</string>
     <string name="settings_wifi_only">Solo Wi-Fi</string>
+    <string name="ob_step_filenames">Nomi dei file</string>
+    <string name="rom_names_question">Come vuoi salvare le ROM?</string>
+    <string name="rom_names_original">Mantieni il nome originale</string>
+    <string name="rom_names_title">Usa il titolo del gioco</string>
+    <string name="rom_names_original_hint">Conserva regione, revisione, patch ed estensione.</string>
+    <string name="rom_names_title_hint">Usa il titolo di RomM con l’estensione originale.</string>
+    <string name="rom_names_note">Puoi cambiare la scelta in Impostazioni → Download. Vale per i nuovi download. I file estratti dagli archivi mantengono i loro nomi.</string>
+    <string name="rom_name_missing">RomM non indica un nome file valido. Riprova dopo aver aggiornato i dati del gioco.</string>
+    <string name="rom_name_taken">Nome già usato da un altro file. Prova con il nome originale o controlla la cartella.</string>
     <string name="settings_extract_zip">Estrai .zip</string>
     <string name="settings_extract_zip_hint">Scompatta gli archivi zip dopo il download</string>
     <string name="settings_extract_7z">Estrai .7z</string>
@@ -190,6 +199,24 @@
     <string name="settings_rerun_onboarding">Rifai la configurazione iniziale</string>
     <string name="settings_rerun_body">Verranno richiesti controlli, server, accesso, launcher e cartelle. Le cartelle scelte a mano restano.</string>
     <string name="settings_version">Versione</string>
+    <string name="update_title">Aggiornamenti app</string>
+    <string name="update_check">Cerca aggiornamenti</string>
+    <string name="update_source">Versioni stabili di RomMMobile su GitHub</string>
+    <string name="update_auto">Controllo automatico</string>
+    <string name="update_auto_hint">Una volta al giorno all’apertura. Decidi tu quando scaricare.</string>
+    <string name="update_checking">Controllo su GitHub…</string>
+    <string name="update_current">RomMMobile %1$s è aggiornato.</string>
+    <string name="update_available">È disponibile RomMMobile %1$s (%2$s) su GitHub. Hai la versione %3$s.</string>
+    <string name="update_later">Più tardi</string>
+    <string name="update_downloading">Download in corso · %1$d%%</string>
+    <string name="update_install">Installa</string>
+    <string name="update_ready">RomMMobile %1$s è pronto. Conferma l’aggiornamento nella schermata di Android.</string>
+    <string name="update_permission">Per installare la versione %1$s, abilita «Consenti da questa fonte» per RomMMobile e torna qui.</string>
+    <string name="update_invalid">Impossibile verificare l’APK. Installazione bloccata.</string>
+    <string name="update_check_failed">Impossibile controllare le release su GitHub. Riprova più tardi.</string>
+    <string name="update_download_failed">Download non riuscito. Controlla la rete e lo spazio disponibile.</string>
+    <string name="update_installer_failed">Impossibile aprire il programma di installazione. Puoi scaricare l’APK da GitHub.</string>
+    <string name="update_wifi">Hai attivato i download solo Wi-Fi. Collegati a una rete Wi-Fi o Ethernet e riprova.</string>
 
     <string name="mappings_subtitle">%1$d su %2$d risolte</string>
     <string name="mappings_empty">Nessuna piattaforma: prima accedi al server.</string>
@@ -296,7 +323,7 @@
     <string name="ob_storage_choose">Scegli cartella</string>
     <string name="ob_storage_change">Cambia cartella</string>
     <string name="ob_summary_scanning">Associo le piattaforme alle cartelle esistenti…</string>
-    <string name="ob_summary_body">%1$d piattaforme su %2$d hanno già una cartella. Le altre vengono create al primo download; tocca una riga per cambiarla.</string>
+    <string name="ob_summary_body">Cartelle già associate a %1$d su %2$d piattaforme. Le altre saranno create al primo download. Tocca una riga per cambiare cartella.</string>
 
     <string name="root_title">Cartella ROM</string>
     <string name="root_allfiles_body">Per scrivere direttamente nelle cartelle del frontend l’app ha bisogno dell’“Accesso a tutti i file”. È lo stesso permesso che usa ES-DE.</string>
@@ -309,10 +336,12 @@
 
     <plurals name="n_files">
         <item quantity="one">%d file</item>
+        <item quantity="many">%d file</item>
         <item quantity="other">%d file</item>
     </plurals>
     <plurals name="n_subfolders">
         <item quantity="one">%d sottocartella</item>
+        <item quantity="many">%d sottocartelle</item>
         <item quantity="other">%d sottocartelle</item>
     </plurals>
     <string name="action_open_folder">Apri cartella</string>

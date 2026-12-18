@@ -27,14 +27,22 @@ RomMMobile **non lancia i giochi**: a quello ci pensa il tuo frontend. L'app si 
 
 1. Scarica l'ultimo APK dalla [pagina delle release](https://github.com/pippopapera/RomMMobile/releases).
 2. Copialo sul dispositivo e aprilo (serve il permesso "installa app sconosciute" per il file manager che usi). Sconosciuta ad Android, non a te.
-3. Al primo avvio la procedura guidata ti chiede, in ordine:
+3. Al primo avvio segui la procedura guidata.
+   - In **Controlli** puoi configurare il pad e cercare aggiornamenti per l’app.
    - **Server**: l'indirizzo di RomM (`http://ip:porta` in casa, oppure il dominio HTTPS). L'app lo prova subito e mostra la versione del server.
    - **Accesso**: utente e password, oppure un token client generato da RomM (anche via QR).
    - **Frontend**: quale launcher usi, per sapere come chiamare le cartelle.
    - **Cartella ROM**: la radice dove il frontend legge i giochi (ad esempio `ROMs` sulla SD).
+   - In **Nomi dei file** puoi mantenere il nome originale della ROM (scelta predefinita) o usare il titolo del gioco con l’estensione originale.
    - **Riepilogo**: la tabella piattaforma → cartella, già compilata con quello che ha trovato.
 
-Tutto è modificabile in seguito da **Impostazioni**.
+Puoi cambiare la scelta in **Impostazioni → Download**. Il nome originale conserva regione, revisione e indicazioni sulle patch. La scelta vale per i nuovi download in coda. I file già presenti e i nomi dei file dentro gli archivi restano invariati.
+
+## Aggiornamenti
+
+Dalla 1.0.5, RomMMobile controlla le release stabili su GitHub quando apri la schermata principale, al massimo una volta ogni 24 ore. In **Impostazioni → Aggiornamenti app** puoi disattivare il controllo automatico o scegliere **Cerca aggiornamenti**. Il pulsante è disponibile anche nella prima schermata della configurazione iniziale.
+
+Tocca **Scarica** per ricevere l’APK. L’app ne verifica dimensioni, SHA-256, nome del pacchetto, versione e firma. Se Android lo richiede, abilita **Consenti da questa fonte** per RomMMobile, torna all’app e conferma l’aggiornamento. Per passare da una versione precedente alla 1.0.5, installa prima l’APK sopra la versione esistente.
 
 ## Comandi dal pad
 
@@ -88,7 +96,7 @@ Stack: Kotlin 2.3, Jetpack Compose, Hilt, Room, Paging 3, DataStore, Coil 3, OkH
 
 ## Stato
 
-Versione **1.0.4**, in sviluppo attivo. Funzionano libreria, installati, download, mapping cartelle, firmware e navigazione da pad. Non ancora fatto: scrittura di `gamelist.xml` per il frontend, sincronizzazione di collezioni e salvataggi.
+Versione **1.0.5**, in sviluppo attivo. Funzionano libreria, installati, download, mapping cartelle, firmware e navigazione da pad. Non ancora fatto: scrittura di `gamelist.xml` per il frontend, sincronizzazione di collezioni e salvataggi.
 
 Segnalazioni e proposte: apri una issue su questo repository. Se vedi una scimmia a tre teste dietro di te, allega uno screenshot.
 

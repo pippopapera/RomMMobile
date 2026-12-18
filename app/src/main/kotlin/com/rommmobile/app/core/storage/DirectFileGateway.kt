@@ -36,11 +36,13 @@ class DirectFileGateway(override val root: StorageRoot.Direct) : FileGateway {
         if (!ensureDir(relDir)) return false
         val dst = File(dir(relDir), name)
         val expected = src.length()
-        if (dst.exists()) dst.delete()
+        // Android rename replaces a file atomically. Keep the existing copy intact until
+        // the replacement is ready, including when a cross-volume copy runs out of space.
+        if (dst.isDirectory) return false
         if (src.renameTo(dst) && dst.length() == expected) return true
         // Different volume (cache on internal, ROMs on SD): stream copy, fsync, verify, delete.
         // Hidden temp name: a frontend scanning mid-copy must not pick the partial file up.
-        val tmp = File(dir(relDir), ".$name.rommpart")
+        val tmp = File.createTempFile(".romm-", ".rommpart", dir(relDir))
         try {
             src.inputStream().use { input ->
                 FileOutputStream(tmp).use { out ->

@@ -26,6 +26,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -45,6 +46,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.activity.compose.BackHandler
 import com.rommmobile.app.R
 import com.rommmobile.app.core.design.NavMode
@@ -67,8 +69,8 @@ private enum class Section(val icon: ImageVector, val labelRes: Int) {
 }
 
 /**
- * Shell for the three sections. Rail on the left (D-pad side) for short / wide screens,
- * bottom bar only on tall compact phones. L2/R2 cycle sections, R3 opens the queue; L1/R1 are
+ * Shell for the four sections. Rail on the left for short or wide screens,
+ * bottom bar on taller compact layouts. L2/R2 cycle sections, R3 opens the queue. L1/R1 are
  * left to the letter index of whatever list is showing.
  */
 @Composable
@@ -143,6 +145,21 @@ fun MainScaffold(
 }
 
 @Composable
+private fun Modifier.sectionFocus(selected: Int, requesters: List<FocusRequester>): Modifier {
+    var hasFocus by remember { mutableStateOf(false) }
+    // L2/R2 replace the content. Compose can relocate the cursor to the bar when the
+    // previously focused card disappears. Keep it on the active tab across subsequent
+    // switches, without moving focus out of the content or trapping D-pad navigation.
+    LaunchedEffect(selected, hasFocus) {
+        if (hasFocus) requesters[selected].requestFocus()
+    }
+    return this
+        .onFocusChanged { hasFocus = it.hasFocus }
+        .focusProperties { onEnter = { requesters[selected].requestFocus() } }
+        .focusGroup()
+}
+
+@Composable
 private fun Rail(
     mode: NavMode,
     selected: Int,
@@ -158,11 +175,7 @@ private fun Rail(
             .fillMaxHeight()
             .width(mode.railWidth)
             .background(colors.surface)
-            // Moving into the rail lands on the section that is already highlighted, never on the
-            // first item: a cursor on "Platforms" while "Installed" is lit is two answers to one
-            // question.
-            .focusProperties { onEnter = { requesters[selected].requestFocus() } }
-            .focusGroup()
+            .sectionFocus(selected, requesters)
             .padding(vertical = 8.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
@@ -204,8 +217,8 @@ private fun RailItem(
     selected: Boolean,
     showLabel: Boolean,
     onClick: () -> Unit,
-    badge: String? = null,
     modifier: Modifier = Modifier,
+    badge: String? = null,
 ) {
     val colors = RommTheme.colors
     val shape = MaterialTheme.shapes.large
@@ -251,18 +264,19 @@ private fun BottomBar(
 ) {
     val colors = RommTheme.colors
     val layout = RommTheme.layout
+    val requesters = remember { List(Section.entries.size) { FocusRequester() } }
     Row(
         Modifier
             .fillMaxWidth()
             .background(colors.surface)
             .height(layout.bottomBarHeight)
-            .focusGroup()
+            .sectionFocus(selected, requesters)
             .padding(horizontal = 4.dp),
         horizontalArrangement = Arrangement.SpaceEvenly,
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Section.entries.forEachIndexed { i, s ->
-            BottomItem(s.icon, stringResource(s.labelRes), selected == i, Modifier.weight(1f)) { onSelect(i) }
+            BottomItem(s.icon, stringResource(s.labelRes), selected == i, Modifier.weight(1f).focusRequester(requesters[i])) { onSelect(i) }
         }
         BottomItem(Icons.Rounded.Download, stringResource(R.string.section_downloads), false, Modifier.weight(1f), badge = openCount.takeIf { it > 0 }?.toString(), onClick = onOpenDownloads)
         BottomItem(Icons.Rounded.Settings, stringResource(R.string.section_settings), false, Modifier.weight(1f), onClick = onOpenSettings)

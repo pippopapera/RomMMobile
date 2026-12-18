@@ -85,7 +85,7 @@
     <string name="folder_ambiguous_title">Several folders match %s</string>
     <string name="folder_ambiguous_body">Pick the one your frontend uses. The most populated one is preselected.</string>
     <string name="redownload_title">Already on the device</string>
-    <string name="redownload_body">“%s” is already in the platform folder. Download it again and overwrite it?</string>
+    <string name="redownload_body">“%s” is already installed. Download it again? If the name has changed, the old file will stay in the folder.</string>
     <string name="toast_enqueued">→ %s</string>
     <string name="toast_already_queued">Already in the queue</string>
     <string name="toast_no_root">No ROM folder chosen. Set it in Settings.</string>
@@ -180,6 +180,15 @@
     <string name="settings_downloads">Downloads</string>
     <string name="settings_concurrency">Parallel downloads</string>
     <string name="settings_wifi_only">Wi-Fi only</string>
+    <string name="ob_step_filenames">File names</string>
+    <string name="rom_names_question">How should we name your ROMs?</string>
+    <string name="rom_names_original">Keep the original file name</string>
+    <string name="rom_names_title">Use the game title</string>
+    <string name="rom_names_original_hint">Keep region, revision, patch tags and extension.</string>
+    <string name="rom_names_title_hint">Use the RomM title with the original extension.</string>
+    <string name="rom_names_note">You can change this in Settings → Downloads. It applies to new downloads. Files inside archives keep their own names.</string>
+    <string name="rom_name_missing">RomM did not provide a valid file name. Refresh the game details and try again.</string>
+    <string name="rom_name_taken">Another file uses this name. Try the original name or check the destination folder.</string>
     <string name="settings_extract_zip">Unpack .zip</string>
     <string name="settings_extract_zip_hint">Extract zip archives after download</string>
     <string name="settings_extract_7z">Unpack .7z</string>
@@ -200,6 +209,24 @@
     <string name="settings_rerun_onboarding">Run the setup wizard again</string>
     <string name="settings_rerun_body">Controls, server, login, launcher and folders will be asked again. User folder overrides are kept.</string>
     <string name="settings_version">Version</string>
+    <string name="update_title">App updates</string>
+    <string name="update_check">Check for updates</string>
+    <string name="update_source">Stable RomMMobile releases on GitHub</string>
+    <string name="update_auto">Automatic checks</string>
+    <string name="update_auto_hint">Once a day when you open the app. You choose when to download.</string>
+    <string name="update_checking">Checking GitHub…</string>
+    <string name="update_current">RomMMobile %1$s is up to date.</string>
+    <string name="update_available">RomMMobile %1$s (%2$s) is available on GitHub. You have version %3$s.</string>
+    <string name="update_later">Later</string>
+    <string name="update_downloading">Downloading · %1$d%%</string>
+    <string name="update_install">Install</string>
+    <string name="update_ready">RomMMobile %1$s is ready. Confirm the update in the Android installer.</string>
+    <string name="update_permission">To install version %1$s, enable “Allow from this source” for RomMMobile and come back here.</string>
+    <string name="update_invalid">Could not verify the APK. Installation blocked.</string>
+    <string name="update_check_failed">Could not check GitHub for updates. Try again later.</string>
+    <string name="update_download_failed">Download failed. Check your connection and free space.</string>
+    <string name="update_installer_failed">Could not open the installer. You can download the APK from GitHub.</string>
+    <string name="update_wifi">Wi-Fi only downloads are on. Connect to Wi-Fi or Ethernet and try again.</string>
 
     <!-- mappings -->
     <string name="mappings_subtitle">%1$d of %2$d resolved</string>

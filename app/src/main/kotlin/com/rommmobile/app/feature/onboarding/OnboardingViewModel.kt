@@ -73,6 +73,7 @@ data class OnboardingState(
     val auth: AuthUiState = AuthUiState.Idle,
     val device: DeviceFlowState = DeviceFlowState(),
     val launcher: Launcher = Launcher.ESDE,
+    val preserveRomNames: Boolean = true,
     val root: StorageRoot? = null,
     val rootWritable: Boolean? = null,
     val summary: List<MappingRow> = emptyList(),
@@ -124,6 +125,7 @@ class OnboardingViewModel @Inject constructor(
                 it.copy(
                     // Prefilled scheme: typing "http://" with a d-pad keyboard is pure pain.
                     serverInput = cfg.baseUrl ?: "http://", launcher = s.launcher, root = s.storageRoot,
+                    preserveRomNames = s.preserveRomNames,
                     cfClientId = cfg.cfClientId.orEmpty(), cfClientSecret = cfg.cfClientSecret.orEmpty(),
                     allowInsecureRemote = s.allowInsecureRemote,
                     buttonMap = s.buttonMap,
@@ -243,6 +245,11 @@ class OnboardingViewModel @Inject constructor(
         viewModelScope.launch { settings.setLauncher(l); mapping.resetAutomatic() }
     }
 
+    fun setPreserveRomNames(value: Boolean) {
+        _state.update { it.copy(preserveRomNames = value) }
+        viewModelScope.launch { settings.setPreserveRomNames(value) }
+    }
+
     val rootNames: List<String> get() = mapping.map.rootNamesFor(_state.value.launcher)
 
     /* -------- step 1: controls -------- */
@@ -316,7 +323,6 @@ class OnboardingViewModel @Inject constructor(
         // Renamed when the Controls step was put first: a step index saved by an older build
         // would have been reinterpreted rather than ignored.
         private const val KEY_STEP = "onboarding_step_v2"
-        /** Controls, server, sign-in, launcher, ROM folder, summary: the screen's STEP_TITLES has one title each. */
-        const val LAST_STEP = 5
+        const val LAST_STEP = 6
     }
 }

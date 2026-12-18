@@ -128,7 +128,11 @@ class DownloadNotifier @Inject constructor(@dagger.hilt.android.qualifiers.Appli
             .setContentIntent(content)
             .setAutoCancel(true)
             .build()
-        runCatching { manager.notify(DONE_ID, n) }
+        try {
+            manager.notify(DONE_ID, n)
+        } catch (_: SecurityException) {
+            // Android 13+ can deny notifications. The download has already finished.
+        }
     }
 
     private fun broadcast(action: String, code: Int): PendingIntent =

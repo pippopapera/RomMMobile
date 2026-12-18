@@ -2,6 +2,7 @@ package com.rommmobile.app.feature.controls
 
 import com.rommmobile.app.core.design.Toaster
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalResources
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -95,6 +96,7 @@ fun ButtonMapScreen(onBack: () -> Unit) {
     val previous by vm.previous.collectAsStateWithLifecycle()
     val colors = RommTheme.colors
     val context = LocalContext.current
+    val resources = LocalResources.current
     val listState = rememberLazyListState()
     var capture by remember { mutableStateOf<CaptureSession?>(null) }
 
@@ -143,8 +145,8 @@ fun ButtonMapScreen(onBack: () -> Unit) {
                     vm.set(next)
                     capture = null
                     when (fb) {
-                        is CaptureFeedback.Swapped -> vm.announce(context.getString(R.string.controls_swapped, fb.button.label(context), fb.other.label(context)))
-                        is CaptureFeedback.Cleared -> vm.announce(context.getString(R.string.controls_cleared, fb.owner.label(context)))
+                        is CaptureFeedback.Swapped -> vm.announce(resources.getString(R.string.controls_swapped, fb.button.label(context), fb.other.label(context)))
+                        is CaptureFeedback.Cleared -> vm.announce(resources.getString(R.string.controls_cleared, fb.owner.label(context)))
                         else -> Unit
                     }
                 },

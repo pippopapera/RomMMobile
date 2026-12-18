@@ -1,6 +1,7 @@
 package com.rommmobile.app.data.db
 
 import androidx.room.Entity
+import androidx.room.ColumnInfo
 import androidx.room.Index
 import androidx.room.PrimaryKey
 
@@ -42,6 +43,7 @@ data class RomEntity(
     val revision: String?,
     val siblingCount: Int,
     val hasMultipleFiles: Boolean,
+    @ColumnInfo(defaultValue = "0") val hasNestedSingleFile: Boolean = false,
     val md5: String?,
     val sha1: String?,
     val crc: String?,
@@ -96,6 +98,8 @@ data class DownloadEntity(
     val createdAt: Long,
     val updatedAt: Long,
     val completedAt: Long?,
+    /** Stable library key even when the file is saved under a title or a nested name. */
+    val sourceNameKey: String? = null,
 )
 
 /** Index of files physically present in mapped folders, keyed by normalized name. */

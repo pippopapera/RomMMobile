@@ -44,7 +44,7 @@ Write-Host "Installo: $($packages -join ', ')"
 & $sdkmanager --sdk_root="$sdk" --install $packages
 
 $props = Join-Path $PSScriptRoot "local.properties"
-$sdkEscaped = $sdk -replace '\\', '\\'
+$sdkEscaped = $sdk.Replace('\', '/').Replace(':', '\:')
 "sdk.dir=$sdkEscaped" | Out-File -FilePath $props -Encoding ascii
 Write-Host "Scritto $props"
 

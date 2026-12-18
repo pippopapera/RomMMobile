@@ -69,7 +69,8 @@ class SafFileGateway(private val context: Context, override val root: StorageRoo
 
     private fun childByName(relDir: String, name: String): Child? {
         val id = dirDocId(relDir, create = false) ?: return null
-        return children(id).firstOrNull { it.name == name } ?: children(id).firstOrNull { it.name.equals(name, ignoreCase = true) }
+        val entries = children(id)
+        return entries.firstOrNull { it.name == name } ?: entries.firstOrNull { it.name.equals(name, ignoreCase = true) }
     }
 
     override fun exists(relDir: String, name: String): Boolean = childByName(relDir, name) != null

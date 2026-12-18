@@ -125,11 +125,8 @@ class DownloadTask(
                     else -> null
                 }
                 val total = declaredTotal ?: entity.totalBytes
-                val serverName = parseContentDisposition(r.header("Content-Disposition"))
-                if (serverName != null && serverName != entity.fileName && entity.md5 == null) {
-                    dao.setFileName(entity.id, serverName)
-                    entity = entity.copy(fileName = serverName)
-                }
+                // The queue already has the destination name, including the correct extension.
+                // Content-Disposition may contain only a display title, even on a resumed request.
                 if (total > 0) dao.setProgress(entity.id, existing, total)
                 entity = entity.copy(totalBytes = total)
 
@@ -248,19 +245,30 @@ class DownloadTask(
             }
             part.delete()
             resultPath = gateway.displayPath(relDir)
+            val entries = gateway.list(relDir).associateBy { it.name }
             for (name in res.topLevelNames) {
-                val isDir = gateway.list(relDir).firstOrNull { it.name == name }?.isDirectory ?: false
-                localLibrary.registerDownloaded(entity.platformSlug, joinRel(relDir, name), name, if (isDir) 0 else gateway.sizeOf(relDir, name), isDir)
+                val isDir = entries[name]?.isDirectory ?: false
+                localLibrary.registerDownloaded(
+                    entity.platformSlug, joinRel(relDir, name), name, if (isDir) 0 else gateway.sizeOf(relDir, name),
+                    isDir, entity.sourceNameKey,
+                )
             }
             // A folder-per-game download counts as one present game under its folder name too.
             if (relDir.contains('/')) {
                 val folder = relDir.substringAfterLast('/')
-                localLibrary.registerDownloaded(entity.platformSlug, relDir, folder, 0, true)
+                localLibrary.registerDownloaded(entity.platformSlug, relDir, folder, 0, true, entity.sourceNameKey)
             }
         } else {
             dao.setState(entity.id, DownloadState.MOVING)
             publish(DownloadProgress(entity.id, entity.totalBytes, entity.totalBytes, 0, DownloadState.MOVING))
             val expected = part.length()
+            // A paused or failed download can be retried after a different game has
+            // claimed the same title. Recheck ownership just before replacing a file.
+            if (entity.sourceNameKey != null && gateway.exists(relDir, entity.fileName) &&
+                !localLibrary.ownsFile(entity.platformSlug, entity.sourceNameKey, relDir, entity.fileName)
+            ) {
+                return TaskOutcome.Failed("name_taken", retryable = false)
+            }
             if (!gateway.moveIn(part, relDir, entity.fileName)) return TaskOutcome.Failed("move_failed", retryable = true)
             val actual = gateway.sizeOf(relDir, entity.fileName)
             if (actual != expected) {
@@ -268,7 +276,7 @@ class DownloadTask(
                 return TaskOutcome.Failed("move_size_mismatch", retryable = true)
             }
             resultPath = gateway.displayPath(relDir) + "/" + entity.fileName
-            localLibrary.registerDownloaded(entity.platformSlug, joinRel(relDir, entity.fileName), entity.fileName, actual, false)
+            localLibrary.registerDownloaded(entity.platformSlug, joinRel(relDir, entity.fileName), entity.fileName, actual, false, entity.sourceNameKey)
             if (relDir.contains('/')) {
                 localLibrary.registerDownloaded(entity.platformSlug, relDir, relDir.substringAfterLast('/'), 0, true)
             }
@@ -293,15 +301,6 @@ class DownloadTask(
 
     private fun parseContentRangeTotal(header: String?): Long? =
         header?.substringAfter('/', "")?.trim()?.takeIf { it.isNotEmpty() && it != "*" }?.toLongOrNull()
-
-    private fun parseContentDisposition(header: String?): String? {
-        if (header == null) return null
-        Regex("filename\\*=(?:UTF-8|utf-8)''([^;]+)").find(header)?.groupValues?.get(1)?.let {
-            return runCatching { java.net.URLDecoder.decode(it.trim(), "UTF-8") }.getOrNull()?.substringAfterLast('/')?.takeIf { n -> n.isNotBlank() }
-        }
-        Regex("filename=\"?([^\";]+)\"?").find(header)?.groupValues?.get(1)?.let { return it.trim().substringAfterLast('/').takeIf { n -> n.isNotBlank() } }
-        return null
-    }
 
     /** Streaming md5 / sha1 / crc32 verifier; re-fed from disk on resume. */
     private class Hasher private constructor(private val algo: String, private val expected: String) {

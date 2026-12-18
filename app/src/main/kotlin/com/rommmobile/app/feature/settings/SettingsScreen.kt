@@ -94,6 +94,8 @@ class SettingsViewModel @Inject constructor(
     fun setRoot(root: StorageRoot) = viewModelScope.launch { store.setStorageRoot(root); mapping.resetAutomatic(); localLibrary.rescanAll() }
     fun setConcurrency(n: Int) = viewModelScope.launch { store.setConcurrency(n) }
     fun setWifiOnly(v: Boolean) = viewModelScope.launch { store.setWifiOnly(v) }
+    fun setPreserveRomNames(v: Boolean) = viewModelScope.launch { store.setPreserveRomNames(v) }
+    fun setCheckForUpdates(enabled: Boolean) = viewModelScope.launch { store.setCheckForUpdates(enabled) }
     fun setExtractZip(v: Boolean) = viewModelScope.launch { store.setAutoExtractZip(v) }
     fun setExtract7z(v: Boolean) = viewModelScope.launch { store.setAutoExtract7z(v) }
     fun setMargin(v: Int) = viewModelScope.launch { store.setScreenMargin(v) }
@@ -113,6 +115,7 @@ class SettingsViewModel @Inject constructor(
 
 @Composable
 fun SettingsScreen(
+    onCheckUpdates: () -> Unit,
     onBack: () -> Unit,
     onOpenMappings: () -> Unit,
     onOpenDiagnostics: () -> Unit,
@@ -157,6 +160,10 @@ fun SettingsScreen(
             SectionHeader(stringResource(R.string.settings_downloads))
             SettingRow(stringResource(R.string.settings_concurrency), subtitle = s.concurrency.toString(), onClick = { dialog = "concurrency" })
             SwitchRow(stringResource(R.string.settings_wifi_only), s.wifiOnly, vm::setWifiOnly)
+            SwitchRow(
+                stringResource(R.string.rom_names_original), s.preserveRomNames, vm::setPreserveRomNames,
+                subtitle = stringResource(if (s.preserveRomNames) R.string.rom_names_original_hint else R.string.rom_names_title_hint),
+            )
             SwitchRow(stringResource(R.string.settings_extract_zip), s.autoExtractZip, vm::setExtractZip, subtitle = stringResource(R.string.settings_extract_zip_hint))
             SwitchRow(stringResource(R.string.settings_extract_7z), s.autoExtract7z, vm::setExtract7z, subtitle = stringResource(R.string.settings_extract_7z_hint))
             SettingRow(
@@ -175,7 +182,12 @@ fun SettingsScreen(
             SectionHeader(stringResource(R.string.settings_advanced))
             SettingRow(stringResource(R.string.settings_diagnostics), subtitle = stringResource(R.string.settings_diagnostics_hint), onClick = onOpenDiagnostics)
             SettingRow(stringResource(R.string.settings_rerun_onboarding), onClick = { dialog = "rerun" })
+            SectionHeader(stringResource(R.string.update_title))
             SettingRow(stringResource(R.string.settings_version), subtitle = "${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})")
+            if (!BuildConfig.DEBUG) {
+                SettingRow(stringResource(R.string.update_check), subtitle = stringResource(R.string.update_source), onClick = onCheckUpdates)
+                SwitchRow(stringResource(R.string.update_auto), s.checkForUpdates, vm::setCheckForUpdates, subtitle = stringResource(R.string.update_auto_hint))
+            }
             Spacer(Modifier.height(24.dp))
         }
     }

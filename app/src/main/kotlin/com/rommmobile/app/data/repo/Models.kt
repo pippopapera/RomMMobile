@@ -67,6 +67,7 @@ data class Rom(
     val revision: String?,
     val siblingCount: Int,
     val hasMultipleFiles: Boolean,
+    val hasNestedSingleFile: Boolean,
     val md5: String?,
     val sha1: String?,
     val crc: String?,
@@ -82,11 +83,9 @@ data class Rom(
     /** Region badge like the web app: first region, upper-cased, max 3 chars. */
     val regionBadge: String? get() = regions.firstOrNull()?.uppercase()?.take(3)?.takeIf { it.isNotBlank() }
 
-    /** Name RomM would give the download: the archive name for multi-file games. */
-    val downloadFileName: String get() = if (hasMultipleFiles) "$fsNameNoExt.zip" else fsName
-
-    /** Key used to match local files regardless of compression: lower-case, no extension. */
-    val nameKey: String get() = nameKeyOf(fsName)
+    /** A directory suffix such as "v1.2" is a revision, not a file extension. */
+    val nameKey: String get() =
+        if (hasNestedSingleFile || hasMultipleFiles) fsName.lowercase().trim() else nameKeyOf(fsName)
 
     companion object {
         fun nameKeyOf(fileName: String): String {
@@ -165,7 +164,8 @@ private fun List<String>.pack() = joinToString(SEP)
 private fun String.unpack(): List<String> = if (isEmpty()) emptyList() else split(SEP)
 
 fun RomDto.toEntity(json: Json, now: Long): RomEntity {
-    val safeFsName = fsName ?: (fsNameNoExt?.let { n -> fsExtension?.let { "$n.$it" } ?: n }) ?: "rom_$id"
+    val ext = fsExtension?.trimStart('.')?.takeIf { it.isNotBlank() }
+    val safeFsName = fsName?.takeIf { it.isNotBlank() } ?: fsNameNoExt?.let { n -> ext?.let { "$n.$it" } ?: n } ?: "rom_$id"
     val noExt = fsNameNoExt ?: safeFsName.substringBeforeLast('.', safeFsName)
     val files = files.map { RomFile(it.id, it.fileName, it.filePath, it.fileSizeBytes, it.md5Hash, it.sha1Hash, it.crcHash, it.category, it.isTopLevel) }
     val siblings = siblingRoms.map { Sibling(it.id, it.name, it.fsNameNoTags, it.isMainSibling) }
@@ -186,7 +186,8 @@ fun RomDto.toEntity(json: Json, now: Long): RomEntity {
         languages = languages.pack(),
         revision = revision,
         siblingCount = siblingRoms.size,
-        hasMultipleFiles = hasMultipleFiles,
+        hasMultipleFiles = hasMultipleFiles || files.size > 1,
+        hasNestedSingleFile = hasNestedSingleFile,
         md5 = md5Hash,
         sha1 = sha1Hash,
         crc = crcHash,
@@ -220,6 +221,7 @@ fun RomEntity.toModel(base: String?, json: Json): Rom = Rom(
     revision = revision,
     siblingCount = siblingCount,
     hasMultipleFiles = hasMultipleFiles,
+    hasNestedSingleFile = hasNestedSingleFile,
     md5 = md5,
     sha1 = sha1,
     crc = crc,

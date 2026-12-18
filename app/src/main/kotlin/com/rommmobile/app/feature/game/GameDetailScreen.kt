@@ -75,6 +75,7 @@ import com.rommmobile.app.data.db.DownloadState
 import com.rommmobile.app.data.repo.DownloadRepository
 import com.rommmobile.app.data.repo.LocalLibraryRepository
 import com.rommmobile.app.data.repo.Rom
+import com.rommmobile.app.data.repo.originalFileName
 import com.rommmobile.app.data.repo.RomRepository
 import com.rommmobile.app.feature.downloads.DownloadMiniBar
 import com.rommmobile.app.feature.downloads.EnqueueController
@@ -340,7 +341,7 @@ private fun InfoColumn(
         }
     }
     Spacer(Modifier.height(6.dp))
-    Text(rom.fsName, style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceMuted)
+    Text(rom.originalFileName() ?: rom.fsName, style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceMuted)
     if (rom.hasMultipleFiles) {
         Text(stringResource(R.string.detail_multi_file, rom.files.size), style = MaterialTheme.typography.bodySmall, color = colors.accent)
     }

@@ -44,6 +44,7 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.RadioButton
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
@@ -79,6 +80,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.rommmobile.app.R
+import com.rommmobile.app.BuildConfig
 import com.rommmobile.app.core.design.PadButton
 import com.rommmobile.app.core.design.PadGlyph
 import com.rommmobile.app.core.design.QrImage
@@ -129,11 +131,15 @@ private const val STEP_SERVER = 1
 private const val STEP_AUTH = 2
 private const val STEP_LAUNCHER = 3
 private const val STEP_STORAGE = 4
-private const val STEP_SUMMARY = 5
-private val STEP_TITLES = listOf(R.string.ob_step_controls, R.string.ob_step_server, R.string.ob_step_auth, R.string.ob_step_launcher, R.string.ob_step_storage, R.string.ob_step_summary)
+private const val STEP_FILENAMES = 5
+private const val STEP_SUMMARY = 6
+private val STEP_TITLES = listOf(
+    R.string.ob_step_controls, R.string.ob_step_server, R.string.ob_step_auth, R.string.ob_step_launcher,
+    R.string.ob_step_storage, R.string.ob_step_filenames, R.string.ob_step_summary,
+)
 
 @Composable
-fun OnboardingScreen(onDone: () -> Unit) {
+fun OnboardingScreen(onCheckUpdates: () -> Unit, onDone: () -> Unit) {
     val vm: OnboardingViewModel = hiltViewModel()
     val state by vm.state.collectAsStateWithLifecycle()
     val session by vm.session.collectAsStateWithLifecycle()
@@ -174,11 +180,12 @@ fun OnboardingScreen(onDone: () -> Unit) {
             LinearProgressIndicator(progress = { (state.step + 1) / STEP_TITLES.size.toFloat() }, modifier = Modifier.fillMaxWidth().height(2.dp), color = colors.primary, trackColor = colors.surface, drawStopIndicator = {})
             Box(Modifier.weight(1f).fillMaxWidth()) {
                 when (state.step) {
-                    STEP_CONTROLS -> ControlsStep(state) { capture = CaptureSession(CaptureSession.FULL_ORDER, ButtonMap.EMPTY, refuseDuplicates = true) }
+                    STEP_CONTROLS -> ControlsStep(state, onCheckUpdates) { capture = CaptureSession(CaptureSession.FULL_ORDER, ButtonMap.EMPTY, refuseDuplicates = true) }
                     STEP_SERVER -> ServerStep(state, vm::onServerInput, vm::setAdvanced)
                     STEP_AUTH -> AuthStep(state, session, vm)
                     STEP_LAUNCHER -> LauncherStep(state.launcher, vm::setLauncher)
                     STEP_STORAGE -> StorageStep(state, vm)
+                    STEP_FILENAMES -> FileNamesStep(state.preserveRomNames, vm::setPreserveRomNames)
                     else -> SummaryStep(state, vm)
                 }
             }
@@ -540,7 +547,7 @@ private fun LauncherStep(selected: Launcher, onSelect: (Launcher) -> Unit) {
  * Next means "keep what the table shows".
  */
 @Composable
-private fun ControlsStep(state: OnboardingState, onRecord: () -> Unit) {
+private fun ControlsStep(state: OnboardingState, onCheckUpdates: () -> Unit, onRecord: () -> Unit) {
     val colors = RommTheme.colors
     val layout = RommTheme.layout
     val hasPad by rememberHasGamepad()
@@ -560,6 +567,11 @@ private fun ControlsStep(state: OnboardingState, onRecord: () -> Unit) {
             Spacer(Modifier.height(12.dp))
             OutlinedButton(onClick = onRecord, modifier = Modifier.gamepadFocusRing(PillShape)) {
                 Text(stringResource(if (state.buttonMapRecorded) R.string.controls_redo else R.string.controls_map))
+            }
+        }
+        if (!BuildConfig.DEBUG) {
+            TextButton(onClick = onCheckUpdates, modifier = Modifier.gamepadFocusRing(PillShape)) {
+                Text(stringResource(R.string.update_check))
             }
         }
     }
@@ -647,6 +659,22 @@ private fun StorageStep(state: OnboardingState, vm: OnboardingViewModel) {
 }
 
 /* ---------------------------------- step 6 ---------------------------------- */
+
+@Composable
+private fun FileNamesStep(preserve: Boolean, onSelect: (Boolean) -> Unit) {
+    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(RommTheme.layout.padding)) {
+        Text(stringResource(R.string.rom_names_question), style = MaterialTheme.typography.titleMedium)
+        Spacer(Modifier.height(8.dp))
+        SettingRow(stringResource(R.string.rom_names_original), subtitle = "Galaxy (USA) (Rev 1) [Patch].nds", onClick = { onSelect(true) }) {
+            RadioButton(selected = preserve, onClick = null)
+        }
+        SettingRow(stringResource(R.string.rom_names_title), subtitle = "Galaxy.nds", onClick = { onSelect(false) }) {
+            RadioButton(selected = !preserve, onClick = null)
+        }
+        Spacer(Modifier.height(8.dp))
+        Text(stringResource(R.string.rom_names_note), style = MaterialTheme.typography.bodySmall, color = RommTheme.colors.onSurfaceMuted)
+    }
+}
 
 @Composable
 private fun SummaryStep(state: OnboardingState, vm: OnboardingViewModel) {

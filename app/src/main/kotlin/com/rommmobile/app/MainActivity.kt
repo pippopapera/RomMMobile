@@ -68,6 +68,9 @@ class MainActivity : ComponentActivity() {
      * the system's own keys stay with the system, or the volume could not be set and the
      * recorder could not be left.
      */
+    // Android's public Activity callback. AndroidX marks its forwarding override as
+    // restricted, but unhandled keys must still go through super for normal dispatch.
+    @android.annotation.SuppressLint("RestrictedApi")
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
         if (!GamepadBus.isSystemKey(event.keyCode) && gamepad.offerToCapture(event)) return true
         return gamepad.remapKey(event, dispatch = { super.dispatchKeyEvent(it) }, onBack = { onBackPressedDispatcher.onBackPressed() })
