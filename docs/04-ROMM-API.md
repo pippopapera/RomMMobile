@@ -44,7 +44,7 @@ Response: `{ items, total, limit, offset, char_index }`.
 - **`char_index`** is the letter → offset map: it is what feeds the alphabet rail. `romm-mobile` ignored it; we build the fast-scroll on top of it.
 - Map it directly onto Paging 3 (`limit`/`offset`).
 
-Useful ROM fields: `id`, `name`, `fs_name` (the real file name, **to be used unchanged**), `fs_size_bytes`, `platform_id`, `platform_slug`, `regions`, `revision`, `md5_hash`/`sha1_hash`/`crc_hash`, `path_cover_small`/`path_cover_large`, `url_cover`, `siblings`, `files[]`, `first_release_date`, `summary`, `genres`.
+Useful ROM fields include `id`, `name`, `fs_name` (source name on the server), `fs_size_bytes`, `platform_id`, `platform_slug`, `regions`, `revision`, `md5_hash`/`sha1_hash`/`crc_hash`, `path_cover_small`/`path_cover_large`, `url_cover`, `siblings`, `files[]`, `first_release_date`, `summary` and `genres`.
 
 Detail: `GET /api/roms/{id}`.
 

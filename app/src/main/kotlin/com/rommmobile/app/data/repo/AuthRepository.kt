@@ -29,7 +29,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.withContext
-import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
@@ -230,14 +230,15 @@ class AuthRepository @Inject constructor(
         val cfg = serverStore.config.value
         val base = cfg.baseUrl ?: return
         val remote = cfg.remoteUrl
-        if (remote.isNullOrBlank()) { serverStore.setActiveUrl(base); return }
+        if (remote.isNullOrBlank()) { serverStore.setActiveUrl(cfg, base); return }
         // Two tries. A handheld waking its radio can miss one three-second window while sitting
         // squarely at home, and a session spent on the tunnel is the slowest thing this app can
         // do: every cover and every page goes out through Cloudflare and back.
         var lanOk = false
-        repeat(2) { if (!lanOk) lanOk = runCatching { withTimeout(3_500) { probe(base, 3).isSuccess } }.getOrDefault(false) }
-        serverStore.setActiveUrl(if (lanOk) base else remote)
-        log.i("Auth", "active endpoint: ${if (lanOk) "LAN" else "remote"}")
+        repeat(2) { if (!lanOk) lanOk = withTimeoutOrNull(3_500) { probe(base, 3).isSuccess } == true }
+        if (serverStore.setActiveUrl(cfg, if (lanOk) base else remote)) {
+            log.i("Auth", "active endpoint: ${if (lanOk) "LAN" else "remote"}")
+        }
     }
 
     private suspend fun verifyMe(): UserDto {

@@ -15,6 +15,7 @@ import com.rommmobile.app.data.db.DownloadState
 import com.rommmobile.app.data.mapping.MappingRepository
 import com.rommmobile.app.data.repo.LocalLibraryRepository
 import com.rommmobile.app.data.repo.Rom
+import com.rommmobile.app.data.repo.RomDownloadContext
 import com.rommmobile.app.data.repo.RomReplacement
 import com.rommmobile.app.data.repo.permits
 import kotlinx.serialization.json.Json
@@ -102,34 +103,32 @@ class DownloadTask(
             val c = client.newCall(reqBuilder.build()).also { call = it }
             val response = c.execute()
             response.use { r ->
-                var append = false
-                when (r.code) {
-                    206 -> append = true
-                    200 -> { existing = 0; hasher?.reset() }
-                    416 -> {
-                        // Range beyond the end: either already complete or the server changed the file.
-                        if (entity.totalBytes > 0 && existing >= entity.totalBytes) {
-                            return@withContext finish(entity, part, gateway, hasher)
-                        }
-                        part.delete(); existing = 0; hasher?.reset()
-                        return@withContext TaskOutcome.Failed("range_reset", retryable = true)
-                    }
+                val body = r.body
+                checkContentType(r.code, r.header("Content-Type"), entity.kind, entity.fileName)
+                val range = when (r.code) {
+                    200, 206, 416 -> resumeRange(r.code, existing, r.header("Content-Range"), body.contentLength())
                     401, 403 -> return@withContext TaskOutcome.Failed("http_${r.code}", retryable = false)
                     404 -> return@withContext TaskOutcome.Failed("http_404", retryable = false)
                     in 500..599 -> return@withContext TaskOutcome.Failed("http_${r.code}", retryable = true)
                     else -> return@withContext TaskOutcome.Failed("http_${r.code}", retryable = false)
                 }
-                val body = r.body
-                val remaining = body.contentLength()
+                when (range) {
+                    ResumeRange.Complete -> {
+                        dao.setProgress(entity.id, existing, existing)
+                        return@withContext finish(entity.copy(totalBytes = existing, downloadedBytes = existing), part, gateway, hasher)
+                    }
+                    ResumeRange.Reset -> {
+                        part.delete()
+                        dao.setProgress(entity.id, 0, entity.totalBytes)
+                        return@withContext TaskOutcome.Failed("range_reset", retryable = true)
+                    }
+                    is ResumeRange.Transfer -> if (!range.append) { existing = 0; hasher?.reset() }
+                }
                 // `total` is only trustworthy when the server states it. RomM streams the
                 // on-the-fly zip of a multi-file game without Content-Length, and the ROM's
                 // fs_size_bytes is the size of the folder, not of the archive: treating it as
                 // the expected size would reject every complete multi-disc download.
-                val declaredTotal: Long? = when {
-                    r.code == 206 -> parseContentRangeTotal(r.header("Content-Range")) ?: (if (remaining >= 0) existing + remaining else null)
-                    remaining >= 0 -> remaining
-                    else -> null
-                }
+                val declaredTotal = range.total
                 val total = declaredTotal ?: entity.totalBytes
                 // The queue already has the destination name, including the correct extension.
                 // Content-Disposition may contain only a display title, even on a resumed request.
@@ -155,7 +154,7 @@ class DownloadTask(
                 var downloaded = existing
                 var lastPublish = 0L
                 var lastPersist = 0L
-                FileOutputStream(part, append).use { out ->
+                FileOutputStream(part, range.append).use { out ->
                     body.byteStream().use { input ->
                         val buf = ByteArray(1 shl 18)
                         while (true) {
@@ -184,14 +183,19 @@ class DownloadTask(
                     }
                 }
                 // Only a server-declared size can prove truncation.
-                if (declaredTotal != null && declaredTotal > 0 && downloaded != declaredTotal) {
-                    dao.setProgress(entity.id, downloaded, declaredTotal)
+                if (downloaded == 0L || (declaredTotal != null && downloaded != declaredTotal)) {
+                    if (downloaded == 0L) part.delete()
+                    dao.setProgress(entity.id, downloaded, total)
                     return@withContext TaskOutcome.Failed("truncated", retryable = true)
                 }
-                dao.setProgress(entity.id, downloaded, if (total > 0) total else downloaded)
-                entity = entity.copy(downloadedBytes = downloaded, totalBytes = if (total > 0) total else downloaded)
+                dao.setProgress(entity.id, downloaded, downloaded)
+                entity = entity.copy(downloadedBytes = downloaded, totalBytes = downloaded)
             }
             finish(entity, part, gateway, hasher)
+        } catch (bad: InvalidDownload) {
+            part.delete()
+            dao.setProgress(entity.id, 0, entity.totalBytes)
+            TaskOutcome.Failed(bad.code, retryable = false)
         } catch (c: CancellationException) {
             // The whole scope is going away (process shutdown): keep the .part, let the
             // engine requeue this item at the next start. Never swallow this.
@@ -218,14 +222,21 @@ class DownloadTask(
         val approved = entity.replacementJson?.let { Json.decodeFromString<RomReplacement>(it) }
         val extract = entity.extract && (Extractor.isZip(entity.fileName) || Extractor.is7z(entity.fileName))
         val dir = entity.targetRelDir
+        val queued = entity.romContextJson?.let { Json.decodeFromString<RomDownloadContext>(it) }
+        if (queued != null && !queued.matches(serverStore.config.value.baseUrl, gateway.root.serialize()))
+            return TaskOutcome.Failed("library_changed", retryable = false)
         val installed = localLibrary.installation(gateway, entity.platformSlug, key, dir, entity.fileName, extract)
         if (!installed.permits(approved, entity.fileName)) return TaskOutcome.Failed("duplicate_rom", retryable = false)
         if (!extract && approved == null && gateway.exists(dir, entity.fileName)) return TaskOutcome.Failed("name_taken", retryable = false)
+        if (!extract && approved == null && queued != null &&
+            localLibrary.hasUnidentifiedCopy(gateway, entity.platformSlug, key, dir, queued.alternates)
+        ) return TaskOutcome.Failed("duplicate_rom", retryable = false)
         return null
     }
 
     private suspend fun finish(entity: DownloadEntity, part: File, gateway: FileGateway, hasher: Hasher?): TaskOutcome {
         // ---- verify ----
+        checkDownloadedFile(part, entity.kind, entity.fileName)
         if (hasher != null) {
             dao.setState(entity.id, DownloadState.VERIFYING)
             publish(DownloadProgress(entity.id, entity.totalBytes, entity.totalBytes, 0, DownloadState.VERIFYING))
@@ -258,6 +269,8 @@ class DownloadTask(
                 else extractor.extract7z(part, relDir, staging, abort, onProgress)
             } catch (a: Extractor.Aborted) {
                 return stopOutcome(part, stopReason ?: DownloadState.CANCELLED)
+            } catch (bad: InvalidDownload) {
+                throw bad
             } catch (_: Extractor.Conflict) {
                 part.delete()
                 dao.setProgress(entity.id, 0, entity.totalBytes)
@@ -317,9 +330,6 @@ class DownloadTask(
     private fun partFile(id: Long): File = File(context.cacheDir, "downloads").apply { mkdirs() }.let { File(it, "$id.part") }
 
     private fun joinRel(a: String, b: String) = if (a.isEmpty()) b else "$a/$b"
-
-    private fun parseContentRangeTotal(header: String?): Long? =
-        header?.substringAfter('/', "")?.trim()?.takeIf { it.isNotEmpty() && it != "*" }?.toLongOrNull()
 
     /** Streaming md5 / sha1 / crc32 verifier; re-fed from disk on resume. */
     private class Hasher private constructor(private val algo: String, private val expected: String) {

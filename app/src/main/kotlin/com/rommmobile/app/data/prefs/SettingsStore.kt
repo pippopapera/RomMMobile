@@ -121,7 +121,7 @@ class SettingsStore @Inject constructor(@ApplicationContext private val context:
             sortDescending = p[K.sortDesc] ?: false,
             concurrency = (p[K.concurrency] ?: 2).coerceIn(1, 5),
             wifiOnly = p[K.wifiOnly] ?: false,
-            preserveRomNames = p[K.preserveRomNames] ?: true,
+            preserveRomNames = romNamePreference(p[K.preserveRomNames], p[K.onboardingDone]),
             checkForUpdates = p[K.checkForUpdates] ?: true,
             lastUpdateCheck = p[K.lastUpdateCheck] ?: 0L,
             autoExtractZip = p[K.autoExtractZip] ?: true,
@@ -149,7 +149,11 @@ class SettingsStore @Inject constructor(@ApplicationContext private val context:
 
     suspend fun snapshot(): Settings = settings.first()
 
-    suspend fun setOnboardingDone(v: Boolean) = ds.edit { it[K.onboardingDone] = v }
+    suspend fun setOnboardingDone(v: Boolean) = ds.edit { p ->
+        // Freeze the implicit choice before completing or reopening the wizard.
+        p[K.preserveRomNames] = romNamePreference(p[K.preserveRomNames], p[K.onboardingDone])
+        p[K.onboardingDone] = v
+    }
     suspend fun setLauncher(v: Launcher) = ds.edit { it[K.launcher] = v.id }
     suspend fun setStorageRoot(v: StorageRoot?) = ds.edit { if (v == null) it.remove(K.storageRoot) else it[K.storageRoot] = v.serialize() }
     suspend fun setViewMode(v: ViewMode) = ds.edit { it[K.viewMode] = v.name }
@@ -173,3 +177,7 @@ class SettingsStore @Inject constructor(@ApplicationContext private val context:
         p[K.extractOverrides] = cur
     }
 }
+
+// Older versions didn't write a preference when the original-name default was accepted.
+internal fun romNamePreference(saved: Boolean?, onboardingDone: Boolean?): Boolean =
+    saved ?: (onboardingDone == true)

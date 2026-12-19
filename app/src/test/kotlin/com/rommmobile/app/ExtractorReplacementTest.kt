@@ -56,6 +56,36 @@ class ExtractorReplacementTest {
         assertThat(dir.list()!!.toList()).containsExactly(discs[1])
     }
 
+    @Test fun lateCollisionDuringFirstInstallPreservesTheNewcomerAndRollsBack() {
+        val competing = object : FileGateway by gateway {
+            override fun moveWithin(fromRelDir: String, name: String, toRelDir: String): Boolean {
+                val moved = gateway.moveWithin(fromRelDir, name, toRelDir)
+                if (name == discs.first()) dir.resolve(discs.last()).writeText("other download")
+                return moved
+            }
+        }
+        val failure = runCatching { extract(discs, null, competing) }.exceptionOrNull()
+        assertThat(failure).isInstanceOf(Extractor.Conflict::class.java)
+        assertThat(dir.resolve(discs.last()).readText()).isEqualTo("other download")
+        assertThat(dir.list()!!.toList()).containsExactly(discs.last())
+    }
+
+    @Test fun ioExceptionOnSecondMoveRollsBackOnlyTheNewFiles() {
+        val save = dir.resolve("Galaxy.srm").apply { writeText("progress") }
+        val error = IOException("storage full")
+        val failing = object : FileGateway by gateway {
+            override fun moveWithin(fromRelDir: String, name: String, toRelDir: String): Boolean {
+                if (name == discs.last()) throw error
+                return gateway.moveWithin(fromRelDir, name, toRelDir)
+            }
+        }
+        val failure = runCatching { extract(discs, null, failing) }.exceptionOrNull()
+        assertThat(failure).isInstanceOf(IOException::class.java)
+        assertThat(failure).hasMessageThat().isEqualTo(error.message)
+        assertThat(save.readText()).isEqualTo("progress")
+        assertThat(dir.list()!!.toList()).containsExactly(save.name)
+    }
+
     @Test fun matchingFolderNameDoesNotAuthorizeReplacingSaves() {
         val game = dir.resolve("Galaxy").apply { mkdir() }
         game.resolve("disc.bin").writeText("existing")

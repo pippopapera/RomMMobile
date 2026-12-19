@@ -93,7 +93,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.flatMapLatest
-import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.sample
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
@@ -119,10 +119,10 @@ class GameViewModel @Inject constructor(
     private val _state = MutableStateFlow<GameUiState>(GameUiState.Loading)
     val state: StateFlow<GameUiState> = _state.asStateFlow()
 
-    val present: StateFlow<Boolean> = _state.flatMapLatest { s ->
+    val installedNames: StateFlow<List<String>> = _state.flatMapLatest { s ->
         val rom = (s as? GameUiState.Ready)?.rom
-        if (rom == null) MutableStateFlow(false) else local.presenceKeys(rom.platformSlug).map { rom.nameKey in it }
-    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), false)
+        if (rom == null) flowOf(emptyList()) else local.installedNames(rom)
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
 
     val progress: StateFlow<DownloadProgress?> = combine(downloads.observeOpenForRom(romId), downloads.progress) { open, prog ->
         open.firstOrNull()?.let { e -> prog[e.id] ?: DownloadProgress(e.id, e.downloadedBytes, e.totalBytes, 0, e.state) }
@@ -158,7 +158,7 @@ fun GameDetailScreen(romId: Int, onBack: () -> Unit, onOpenGame: (Int) -> Unit, 
     val vm: GameViewModel = hiltViewModel()
     var confirmUninstall by remember { mutableStateOf<Rom?>(null) }
     val state by vm.state.collectAsStateWithLifecycle()
-    val present by vm.present.collectAsStateWithLifecycle()
+    val installedNames by vm.installedNames.collectAsStateWithLifecycle()
     val progress by vm.progress.collectAsStateWithLifecycle()
     val pending by vm.enqueue.pending.collectAsStateWithLifecycle()
     val redownload by vm.enqueue.confirmRedownload.collectAsStateWithLifecycle()
@@ -174,7 +174,7 @@ fun GameDetailScreen(romId: Int, onBack: () -> Unit, onOpenGame: (Int) -> Unit, 
                 is GameUiState.Error -> ErrorState(s.error.userMessage(context), onRetry = { vm.load() })
                 is GameUiState.Ready -> DetailBody(
                     rom = s.rom,
-                    present = present,
+                    installedNames = installedNames,
                     progress = progress,
                     horizontal = layout.isShort || layout.widthDp >= 600,
                     onDownload = { vm.download() },
@@ -223,7 +223,7 @@ fun UninstallDialog(rom: Rom, onConfirm: () -> Unit, onDismiss: () -> Unit) {
 @Composable
 private fun DetailBody(
     rom: Rom,
-    present: Boolean,
+    installedNames: List<String>,
     progress: DownloadProgress?,
     horizontal: Boolean,
     onDownload: () -> Unit,
@@ -239,7 +239,7 @@ private fun DetailBody(
         }
     }
     val info: @Composable () -> Unit = {
-        InfoColumn(rom, present, progress, onDownload, onUninstall, onOpenGame)
+        InfoColumn(rom, installedNames, progress, onDownload, onUninstall, onOpenGame)
     }
     if (horizontal) {
         Row(Modifier.fillMaxSize().padding(layout.padding)) {
@@ -259,7 +259,7 @@ private fun DetailBody(
 @Composable
 private fun InfoColumn(
     rom: Rom,
-    present: Boolean,
+    installedNames: List<String>,
     progress: DownloadProgress?,
     onDownload: () -> Unit,
     onUninstall: () -> Unit,
@@ -317,7 +317,7 @@ private fun InfoColumn(
                 }
                 StatusPill(label, colors.blue)
             }
-            present -> {
+            installedNames.isNotEmpty() -> {
                 StatusPill(stringResource(R.string.state_present), colors.green)
                 // The game is already here, so the useful action is getting rid of it. Downloading
                 // it a second time stays reachable but reads as secondary, because it almost never
@@ -343,7 +343,8 @@ private fun InfoColumn(
         }
     }
     Spacer(Modifier.height(6.dp))
-    Text(rom.originalFileName() ?: rom.fsName, style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceMuted)
+    val fileName = installedNames.singleOrNull() ?: rom.originalFileName() ?: rom.fsName
+    Text(fileName, style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceMuted)
     if (rom.hasMultipleFiles) {
         Text(stringResource(R.string.detail_multi_file, rom.files.size), style = MaterialTheme.typography.bodySmall, color = colors.accent)
     }

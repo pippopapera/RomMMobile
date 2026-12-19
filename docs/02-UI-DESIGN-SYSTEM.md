@@ -151,7 +151,7 @@ With `widthClass == EXPANDED` and `shape == LANDSCAPE`, the platform screen uses
 | Right stick | continuous list scrolling |
 | A (`BUTTON_A`) | confirm / open |
 | B (`BUTTON_B`) | back |
-| X (`BUTTON_X`) | **download** the focused item |
+| X (`BUTTON_X`) | In Installed, start multi-select, then request deletion. To download, open the game and choose **Download**. |
 | Y (`BUTTON_Y`) | toggle grid / list |
 | L1 / R1 | previous / next letter on any list with a letter index (`char_index`, the Platforms grid); auto-repeat while held |
 | L2 / R2 | previous / next section (Platforms, Collections, Installed, Search) |

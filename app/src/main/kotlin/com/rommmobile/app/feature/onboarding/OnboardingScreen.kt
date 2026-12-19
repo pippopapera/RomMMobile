@@ -15,6 +15,8 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
@@ -62,11 +64,14 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -174,14 +179,21 @@ fun OnboardingScreen(onCheckUpdates: () -> Unit, onDone: () -> Unit) {
         else -> true
     }
 
-    Box(Modifier.fillMaxSize()) {
+    BoxWithConstraints(Modifier.fillMaxSize()) {
+        // Keep the address and its verification result together when the keyboard opens.
+        // At the smallest heights even the bottom navigation would cover the field.
+        val imeVisible = WindowInsets.ime.getBottom(LocalDensity.current) > 0
+        val typing = maxHeight < 170.dp && imeVisible && (state.step == STEP_SERVER || state.step == STEP_AUTH)
+        val compactServer = state.step == STEP_SERVER && imeVisible && maxHeight < 300.dp
         Column(Modifier.fillMaxSize()) {
-            RommTopBar(title = stringResource(STEP_TITLES[state.step]), subtitle = stringResource(R.string.ob_step_n, state.step + 1, STEP_TITLES.size), onBack = if (state.step > 0) ({ vm.goTo(state.step - 1) }) else null)
-            LinearProgressIndicator(progress = { (state.step + 1) / STEP_TITLES.size.toFloat() }, modifier = Modifier.fillMaxWidth().height(2.dp), color = colors.primary, trackColor = colors.surface, drawStopIndicator = {})
+            if (!typing && !compactServer) {
+                RommTopBar(title = stringResource(STEP_TITLES[state.step]), subtitle = stringResource(R.string.ob_step_n, state.step + 1, STEP_TITLES.size), onBack = if (state.step > 0) ({ vm.goTo(state.step - 1) }) else null)
+                LinearProgressIndicator(progress = { (state.step + 1) / STEP_TITLES.size.toFloat() }, modifier = Modifier.fillMaxWidth().height(2.dp), color = colors.primary, trackColor = colors.surface, drawStopIndicator = {})
+            }
             Box(Modifier.weight(1f).fillMaxWidth()) {
                 when (state.step) {
                     STEP_CONTROLS -> ControlsStep(state, onCheckUpdates) { capture = CaptureSession(CaptureSession.FULL_ORDER, ButtonMap.EMPTY, refuseDuplicates = true) }
-                    STEP_SERVER -> ServerStep(state, vm::onServerInput, vm::setAdvanced)
+                    STEP_SERVER -> if (state.loaded) ServerStep(state, vm::onServerInput, vm::setAdvanced, compactServer)
                     STEP_AUTH -> AuthStep(state, session, vm)
                     STEP_LAUNCHER -> LauncherStep(state.launcher, vm::setLauncher)
                     STEP_STORAGE -> StorageStep(state, vm)
@@ -195,7 +207,7 @@ fun OnboardingScreen(onCheckUpdates: () -> Unit, onDone: () -> Unit) {
             // be scrolled through just to reach "Next".
             // Extra room on the sides: the focus ring is drawn outside the button, and at the screen
             // edge the window clipped its right half.
-            Row(Modifier.fillMaxWidth().background(colors.surface).padding(horizontal = layout.padding + 14.dp, vertical = 10.dp), horizontalArrangement = Arrangement.End, verticalAlignment = Alignment.CenterVertically) {
+            if (!typing) Row(Modifier.fillMaxWidth().background(colors.surface).padding(horizontal = layout.padding + 14.dp, vertical = 10.dp), horizontalArrangement = Arrangement.End, verticalAlignment = Alignment.CenterVertically) {
                 if (state.step > 0) {
                     TextButton(
                         onClick = { vm.goTo(state.step - 1) },
@@ -266,18 +278,28 @@ private fun ServerStep(
     state: OnboardingState,
     onInput: (String) -> Unit,
     onAdvanced: (String, String, Boolean) -> Unit,
+    compact: Boolean,
 ) {
     val colors = RommTheme.colors
     val layout = RommTheme.layout
     val fr = remember { FocusRequester() }
     var advanced by remember { mutableStateOf(false) }
+    // Seed after settings load. A delayed echo from the ViewModel can roll back rapid edits
+    // and reset the cursor or the keyboard's composing region.
+    var field by remember { mutableStateOf(TextFieldValue(state.serverInput, TextRange(state.serverInput.length))) }
     LaunchedEffect(Unit) { runCatching { fr.requestFocus() } }
-    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(layout.padding * 2)) {
-        Text(stringResource(R.string.ob_server_body), style = MaterialTheme.typography.bodyLarge)
-        Spacer(Modifier.height(16.dp))
+    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(if (compact) layout.padding else layout.padding * 2)) {
+        if (!compact) {
+            Text(stringResource(R.string.ob_server_body), style = MaterialTheme.typography.bodyLarge)
+            Spacer(Modifier.height(16.dp))
+        }
         OutlinedTextField(
-            value = state.serverInput,
-            onValueChange = onInput,
+            value = field,
+            onValueChange = { next ->
+                val changed = next.text != field.text
+                field = next
+                if (changed) onInput(next.text)
+            },
             singleLine = true,
             label = { Text(stringResource(R.string.ob_server_label)) },
             placeholder = { Text("http://192.168.50.11:8080") },
@@ -395,7 +417,7 @@ private fun AuthStep(state: OnboardingState, session: Session, vm: OnboardingVie
         val busy = state.auth == AuthUiState.Busy
         (state.auth as? AuthUiState.Error)?.let { Text(it.message, color = colors.red, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(vertical = 4.dp)) }
         if (busy) LinearProgressIndicator(Modifier.fillMaxWidth().height(2.dp))
-        Box(Modifier.weight(1f).fillMaxWidth()) {
+        BoxWithConstraints(Modifier.weight(1f).fillMaxWidth()) {
             // Once signed in, the pairing panel would keep saying "waiting for approval".
             if (session is Session.LoggedIn) {
                 Text(
@@ -405,7 +427,7 @@ private fun AuthStep(state: OnboardingState, session: Session, vm: OnboardingVie
                     modifier = Modifier.padding(top = 8.dp),
                 )
             } else when (state.authMethod) {
-                AuthMethod.DEVICE -> DeviceMethod(state.device, vm)
+                AuthMethod.DEVICE -> DeviceMethod(state.device, vm, (maxHeight - 8.dp).coerceIn(96.dp, 160.dp))
                 AuthMethod.PASSWORD -> PasswordMethod(busy, vm)
                 AuthMethod.TOKEN -> TokenMethod(busy, vm)
             }
@@ -427,7 +449,7 @@ private fun authMethodDesc(m: AuthMethod): Int = when (m) {
 
 
 @Composable
-private fun DeviceMethod(d: DeviceFlowState, vm: OnboardingViewModel) {
+private fun DeviceMethod(d: DeviceFlowState, vm: OnboardingViewModel, shortQrSize: androidx.compose.ui.unit.Dp) {
     val colors = RommTheme.colors
     val layout = RommTheme.layout
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()), horizontalAlignment = Alignment.CenterHorizontally) {
@@ -443,7 +465,7 @@ private fun DeviceMethod(d: DeviceFlowState, vm: OnboardingViewModel) {
             else -> {
                 // One thing to do: point a phone at the code. The link already carries the
                 // pairing code, so there is nothing left to type or to copy across.
-                val qr = @Composable { QrImage(d.verificationUrl, Modifier.size(if (layout.isShort) 160.dp else 220.dp)) }
+                val qr = @Composable { QrImage(d.verificationUrl, Modifier.size(if (layout.isShort) shortQrSize else 220.dp)) }
                 val caption = @Composable {
                     Column(horizontalAlignment = Alignment.CenterHorizontally) {
                         Text(
@@ -665,13 +687,27 @@ private fun FileNamesStep(preserve: Boolean, onSelect: (Boolean) -> Unit) {
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(RommTheme.layout.padding)) {
         Text(stringResource(R.string.rom_names_question), style = MaterialTheme.typography.titleMedium)
         Spacer(Modifier.height(8.dp))
-        SettingRow(stringResource(R.string.rom_names_original), subtitle = "Galaxy (USA) (Rev 1) [Patch].nds", onClick = { onSelect(true) }) {
-            RadioButton(selected = preserve, onClick = null)
+        val options: @Composable (Modifier) -> Unit = { item ->
+            SettingRow(stringResource(R.string.rom_names_title), modifier = item, subtitle = "Galaxy.nds", onClick = { onSelect(false) }) {
+                RadioButton(selected = !preserve, onClick = null)
+            }
+            SettingRow(stringResource(R.string.rom_names_original), modifier = item, subtitle = "Galaxy (USA) (Rev 1) [Patch].nds", onClick = { onSelect(true) }) {
+                RadioButton(selected = preserve, onClick = null)
+            }
         }
-        SettingRow(stringResource(R.string.rom_names_title), subtitle = "Galaxy.nds", onClick = { onSelect(false) }) {
-            RadioButton(selected = !preserve, onClick = null)
+        BoxWithConstraints(Modifier.fillMaxWidth()) {
+            if (maxWidth >= 560.dp * LocalDensity.current.fontScale && RommTheme.layout.isShort) {
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) { options(Modifier.weight(1f)) }
+            } else {
+                Column { options(Modifier) }
+            }
         }
         Spacer(Modifier.height(8.dp))
+        Text(
+            stringResource(if (preserve) R.string.rom_names_original_hint else R.string.rom_names_title_hint),
+            style = MaterialTheme.typography.bodyMedium,
+        )
+        Spacer(Modifier.height(4.dp))
         Text(stringResource(R.string.rom_names_note), style = MaterialTheme.typography.bodySmall, color = RommTheme.colors.onSurfaceMuted)
     }
 }

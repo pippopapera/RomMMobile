@@ -21,6 +21,8 @@ interface FileGateway {
 
     fun exists(relDir: String, name: String): Boolean
     fun list(relDir: String): List<FileInfo>
+    /** Hidden entries are excluded from normal library scans. */
+    fun stagingEntries(relDir: String): List<FileInfo> = emptyList()
     fun listDirs(relDir: String): List<String> = list(relDir).filter { it.isDirectory }.map { it.name }
     fun ensureDir(relDir: String): Boolean
     fun openOutput(relDir: String, name: String): OutputStream

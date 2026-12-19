@@ -32,8 +32,6 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.flow.debounce
-import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
@@ -73,7 +71,7 @@ data class OnboardingState(
     val auth: AuthUiState = AuthUiState.Idle,
     val device: DeviceFlowState = DeviceFlowState(),
     val launcher: Launcher = Launcher.ESDE,
-    val preserveRomNames: Boolean = true,
+    val preserveRomNames: Boolean = false,
     val root: StorageRoot? = null,
     val rootWritable: Boolean? = null,
     val summary: List<MappingRow> = emptyList(),
@@ -113,7 +111,7 @@ class OnboardingViewModel @Inject constructor(
     val state: StateFlow<OnboardingState> = _state.asStateFlow()
     val session: StateFlow<Session> = auth.session
 
-    private val serverInputFlow = MutableStateFlow("")
+    private var probeJob: Job? = null
     private var devicePollJob: Job? = null
 
     init {
@@ -133,29 +131,29 @@ class OnboardingViewModel @Inject constructor(
                     loaded = true,
                 )
             }
-            serverInputFlow.value = cfg.baseUrl ?: ""
-            if (cfg.baseUrl != null) probeNow(cfg.baseUrl)
+            if (cfg.baseUrl != null) scheduleProbe(cfg.baseUrl)
             s.storageRoot?.let { checkRoot(it) }
-        }
-        // Reachability test while typing, debounced 800 ms like romm-mobile's login form.
-        viewModelScope.launch {
-            serverInputFlow.debounce(800).distinctUntilChanged().collect { input -> if (input.isNotBlank()) probeNow(input) else _state.update { it.copy(probe = ProbeState.Idle) } }
         }
     }
 
     /* -------- step 1: server -------- */
 
     fun onServerInput(v: String) {
-        _state.update { it.copy(serverInput = v, probe = if (v.isBlank()) ProbeState.Idle else ProbeState.Probing) }
-        serverInputFlow.value = v
+        scheduleProbe(v, waitMs = 800)
     }
 
-    private fun probeNow(input: String) = viewModelScope.launch {
-        _state.update { it.copy(probe = ProbeState.Probing) }
-        auth.probe(input).onSuccess { r ->
-            if (_state.value.serverInput == input) _state.update { it.copy(probe = ProbeState.Ok(r.url, r.version)) }
-        }.onFailure { e ->
-            if (_state.value.serverInput == input) _state.update { it.copy(probe = ProbeState.Error(ApiException.from(e).userMessage(context))) }
+    // An edit immediately undone still needs a result, even if the last checked URL was identical.
+    private fun scheduleProbe(input: String, waitMs: Long = 0) {
+        probeJob?.cancel()
+        _state.update { it.copy(serverInput = input, probe = if (input.isBlank()) ProbeState.Idle else ProbeState.Probing) }
+        if (input.isBlank()) return
+        probeJob = viewModelScope.launch {
+            delay(waitMs)
+            val result = auth.probe(input).fold(
+                onSuccess = { ProbeState.Ok(it.url, it.version) },
+                onFailure = { ProbeState.Error(ApiException.from(it).userMessage(context)) },
+            )
+            _state.update { if (it.serverInput == input) it.copy(probe = result) else it }
         }
     }
 
@@ -169,7 +167,7 @@ class OnboardingViewModel @Inject constructor(
         settings.setAllowInsecureRemote(allowInsecure)
         _state.update { it.copy(cfClientId = cfId.trim(), cfClientSecret = cfSecret.trim(), allowInsecureRemote = allowInsecure) }
         delay(250) // let the interceptor pick the new policy up before probing again
-        _state.value.serverInput.takeIf { it.isNotBlank() }?.let { probeNow(it) }
+        scheduleProbe(_state.value.serverInput)
     }
 
     fun confirmServer(onOk: () -> Unit) = viewModelScope.launch {

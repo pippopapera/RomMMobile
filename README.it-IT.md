@@ -10,7 +10,7 @@ RomMMobile **non lancia i giochi**: a quello ci pensa il tuo frontend. L'app si 
 
 - **Piattaforme, collezioni, ricerca**: la libreria di RomM com'è sul server, con copertine, regioni, versioni alternative e indice alfabetico per saltare a una lettera.
 - **Installati**: cosa c'è davvero sulla scheda SD, per piattaforma, con spazio occupato, selezione multipla e disinstallazione. La SD non mente, a differenza di Stan quando vende navi usate.
-- **Download in coda**: ripresa dopo interruzione, verifica hash, estrazione degli zip, sottocartella per gioco sui sistemi a disco, notifica di avanzamento. Nessun file parziale nelle cartelle del frontend, in nessun caso. Nemmeno se LeChuck stacca la corrente.
+- **Download in coda** con ripresa, verifica dei file, estrazione degli ZIP, sottocartelle per i giochi su disco e notifiche di avanzamento. Se la copia si interrompe, i file temporanei restano nascosti al frontend.
 - **Mapping automatico delle cartelle**: riconosce le cartelle già presenti del tuo launcher e vi scrive dentro; se manca qualcosa, chiede una volta sola.
 - **Firmware e BIOS** del server scaricabili nella cartella di sistema di RetroArch.
 - **Gamepad first**: focus sempre visibile, suggerimenti dei tasti disegnati in pixel art, scorrimento con lo stick destro, scorciatoie per sezioni e coda.
@@ -33,10 +33,12 @@ RomMMobile **non lancia i giochi**: a quello ci pensa il tuo frontend. L'app si 
    - **Accesso**: utente e password, oppure un token client generato da RomM (anche via QR).
    - **Frontend**: quale launcher usi, per sapere come chiamare le cartelle.
    - **Cartella ROM**: la radice dove il frontend legge i giochi (ad esempio `ROMs` sulla SD).
-   - In **Nomi dei file** puoi mantenere il nome originale della ROM (scelta predefinita) o usare il titolo del gioco con l’estensione originale.
+   - In **Nomi dei file** scegli **Usa il titolo del gioco** (predefinito per le nuove installazioni) o **Mantieni il nome originale** su tutti i sistemi. L’esempio e la spiegazione mostrano cosa cambia.
    - **Riepilogo**: la tabella piattaforma → cartella, già compilata con quello che ha trovato.
 
-Puoi cambiare la scelta in **Impostazioni → Download**. Il nome originale conserva regione, revisione e indicazioni sulle patch. La scelta vale per i nuovi download in coda. I file già presenti e i nomi dei file dentro gli archivi restano invariati.
+Il titolo di RomM mantiene l’estensione del file. Se il nome breve è già occupato da un’altra versione riconosciuta, l’app usa la regione o la revisione disponibili. I set arcade riconosciuti per nome, fra cui quelli di MAME, FBNeo e Neo Geo AES/MVS, conservano il nome originale. Lo stesso vale per i dischi CHD associati ai set MAME e NAOMI. [Guida arcade di Libretro](https://docs.libretro.com/guides/arcade-getting-started/) · [Dischi CHD di MAME](https://docs.mamedev.org/usingmame/assetsearch.html#chd-format-disk-images) · [NAOMI in Flycast](https://docs.libretro.com/library/flycast/#how-to-play-naomi-games)
+
+Il nome originale conserva regione, revisione e patch. Puoi cambiare la scelta in **Impostazioni → Download**. Gli aggiornamenti mantengono la preferenza precedente. La scelta vale per i nuovi download in coda. I file esistenti e quelli estratti mantengono il proprio nome. Se rimuovi un gioco e lo reinstalli con un altro nome, RetroArch potrebbe usare un salvataggio diverso.
 
 Se il gioco è già installato, **Scarica di nuovo** chiede conferma e mantiene il nome del file presente sul dispositivo. Se trova più copie o non riesce a identificare con certezza i file da sostituire, RomMMobile blocca il download e invita a controllare la cartella.
 
@@ -98,7 +100,7 @@ Stack: Kotlin 2.3, Jetpack Compose, Hilt, Room, Paging 3, DataStore, Coil 3, OkH
 
 ## Stato
 
-Versione **1.0.6**, in sviluppo attivo. Sono disponibili libreria, giochi installati, download, associazione delle cartelle, firmware e navigazione da pad. Restano da implementare la scrittura di `gamelist.xml` per il frontend e la sincronizzazione di collezioni e salvataggi.
+Versione **1.0.7**, in sviluppo attivo. Sono disponibili libreria, giochi installati, download, associazione delle cartelle, firmware e navigazione da pad. Restano da implementare la scrittura di `gamelist.xml` per il frontend e la sincronizzazione di collezioni e salvataggi.
 
 Segnalazioni e proposte: apri una issue su questo repository. Se vedi una scimmia a tre teste dietro di te, allega uno screenshot.
 

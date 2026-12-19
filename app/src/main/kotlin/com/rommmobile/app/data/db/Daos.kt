@@ -160,6 +160,9 @@ interface LocalFileDao {
     @Query("SELECT * FROM local_files WHERE platformSlug = :slug AND nameKey = :nameKey")
     suspend fun byKey(slug: String, nameKey: String): List<LocalFileEntity>
 
+    @Query("SELECT fileName FROM local_files WHERE platformSlug = :slug AND nameKey = :nameKey ORDER BY fileName")
+    fun observeNames(slug: String, nameKey: String): Flow<List<String>>
+
     @Upsert
     suspend fun upsertAll(items: List<LocalFileEntity>)
 

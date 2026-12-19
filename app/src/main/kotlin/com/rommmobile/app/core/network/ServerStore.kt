@@ -15,6 +15,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import okhttp3.HttpUrl
@@ -38,6 +39,12 @@ data class ServerConfig(
     val activeHttpUrl: HttpUrl? get() = activeUrl?.toHttpUrlOrNull()
     val isConfigured: Boolean get() = !baseUrl.isNullOrBlank()
     val knownHosts: Set<String> get() = listOfNotNull(baseUrl?.toHttpUrlOrNull()?.host, remoteUrl?.toHttpUrlOrNull()?.host).toSet()
+
+    internal fun withRemoteUrl(url: String?): ServerConfig {
+        val remote = url?.takeIf { it.isNotBlank() }
+        val usingRemote = remoteUrl != null && activeUrl == remoteUrl && activeUrl != baseUrl
+        return copy(remoteUrl = remote, activeUrl = if (usingRemote) remote ?: baseUrl else activeUrl)
+    }
 }
 
 /**
@@ -81,26 +88,28 @@ class ServerStore @Inject constructor(
 
     suspend fun setBaseUrl(url: String?) {
         context.serverDataStore.edit { if (url == null) it.remove(K.baseUrl) else it[K.baseUrl] = url }
-        _config.value = _config.value.copy(baseUrl = url, activeUrl = url ?: _config.value.remoteUrl)
+        _config.update { it.copy(baseUrl = url, activeUrl = url ?: it.remoteUrl) }
     }
 
     suspend fun setRemoteUrl(url: String?) {
         context.serverDataStore.edit { if (url.isNullOrBlank()) it.remove(K.remoteUrl) else it[K.remoteUrl] = url }
-        _config.value = _config.value.copy(remoteUrl = url?.takeIf { it.isNotBlank() })
+        _config.update { it.withRemoteUrl(url) }
     }
 
     suspend fun setCloudflareAccess(clientId: String?, clientSecret: String?) {
         context.serverDataStore.edit { if (clientId.isNullOrBlank()) it.remove(K.cfClientId) else it[K.cfClientId] = clientId }
         secure.put(CF_SECRET, clientSecret?.takeIf { it.isNotBlank() })
-        _config.value = _config.value.copy(cfClientId = clientId?.takeIf { it.isNotBlank() }, cfClientSecret = clientSecret?.takeIf { it.isNotBlank() })
+        _config.update { cfg -> cfg.copy(cfClientId = clientId?.takeIf { it.isNotBlank() }, cfClientSecret = clientSecret?.takeIf { it.isNotBlank() }) }
     }
 
-    fun setActiveUrl(url: String?) {
-        _config.value = _config.value.copy(activeUrl = url)
+    /** A probe that started before the user edited the endpoints must not restore an old URL. */
+    internal fun setActiveUrl(expected: ServerConfig, url: String): Boolean {
+        if (url != expected.baseUrl && url != expected.remoteUrl) return false
+        return _config.compareAndSet(expected, expected.copy(activeUrl = url))
     }
 
     fun setServerVersion(version: String?) {
-        _config.value = _config.value.copy(serverVersion = version)
+        _config.update { it.copy(serverVersion = version) }
         scope.launch(Dispatchers.IO) {
             context.serverDataStore.edit { if (version == null) it.remove(K.serverVersion) else it[K.serverVersion] = version }
         }

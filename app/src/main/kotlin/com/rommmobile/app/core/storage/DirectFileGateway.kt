@@ -3,10 +3,15 @@ package com.rommmobile.app.core.storage
 import android.os.StatFs
 import java.io.File
 import java.io.FileOutputStream
+import java.io.IOException
 import java.io.OutputStream
+import java.nio.file.FileVisitResult
 import java.nio.file.Files
+import java.nio.file.Path
+import java.nio.file.SimpleFileVisitor
 import java.nio.file.StandardCopyOption.ATOMIC_MOVE
 import java.nio.file.StandardCopyOption.REPLACE_EXISTING
+import java.nio.file.attribute.BasicFileAttributes
 
 class DirectFileGateway(override val root: StorageRoot.Direct) : FileGateway {
 
@@ -16,11 +21,22 @@ class DirectFileGateway(override val root: StorageRoot.Direct) : FileGateway {
 
     override fun exists(relDir: String, name: String): Boolean = File(dir(relDir), name).exists()
 
-    override fun list(relDir: String): List<FileInfo> {
+    override fun list(relDir: String): List<FileInfo> = entries(relDir, staging = false)
+
+    override fun stagingEntries(relDir: String): List<FileInfo> = entries(relDir, staging = true)
+
+    private fun entries(relDir: String, staging: Boolean): List<FileInfo> {
         val d = dir(relDir)
-        val children = d.listFiles() ?: return emptyList()
+        if (staging && !d.canonicalFile.toPath().startsWith(rootFile.canonicalFile.toPath())) return emptyList()
+        val children = d.listFiles() ?: run {
+            // A failed SD-card read must not look like the user emptied the folder.
+            if (Files.notExists(d.toPath())) return emptyList()
+            throw IOException("Cannot list directory: $relDir")
+        }
         return children.mapNotNull { f ->
-            if (f.name.startsWith(".")) return@mapNotNull null
+            if (staging) {
+                if (!f.name.startsWith(".romm-") || Files.isSymbolicLink(f.toPath())) return@mapNotNull null
+            } else if (f.name.startsWith(".")) return@mapNotNull null
             FileInfo(f.name, f.isDirectory, if (f.isDirectory) 0 else f.length(), f.lastModified())
         }
     }
@@ -76,7 +92,23 @@ class DirectFileGateway(override val root: StorageRoot.Direct) : FileGateway {
 
     override fun delete(relDir: String, name: String): Boolean {
         val f = File(dir(relDir), name)
-        return if (f.isDirectory) f.deleteRecursively() else f.delete()
+        if (!f.isDirectory) return f.delete()
+        // Never follow a link inside a discarded staging directory.
+        return try {
+            Files.walkFileTree(f.toPath(), object : SimpleFileVisitor<Path>() {
+                override fun visitFile(file: Path, attrs: BasicFileAttributes): FileVisitResult {
+                    Files.delete(file)
+                    return FileVisitResult.CONTINUE
+                }
+
+                override fun postVisitDirectory(dir: Path, exc: IOException?): FileVisitResult {
+                    if (exc != null) throw exc
+                    Files.delete(dir)
+                    return FileVisitResult.CONTINUE
+                }
+            })
+            true
+        } catch (_: IOException) { false }
     }
 
     override fun moveWithin(fromRelDir: String, name: String, toRelDir: String): Boolean {

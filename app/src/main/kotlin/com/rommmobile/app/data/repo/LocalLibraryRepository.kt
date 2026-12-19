@@ -59,6 +59,8 @@ class LocalLibraryRepository @Inject constructor(
 
     fun files(platformSlug: String): Flow<List<LocalFileEntity>> = dao.observeBySlug(platformSlug)
     fun allFiles(): Flow<List<LocalFileEntity>> = dao.observeAll()
+    fun installedNames(rom: Rom): Flow<List<String>> =
+        dao.observeNames(rom.platformSlug, rom.nameKey).distinctUntilChanged()
     fun summary(): Flow<List<LocalSummaryRow>> = dao.observeSummary()
 
     /** Ignore stale index rows if a frontend removed a game outside RomMMobile. */
@@ -67,16 +69,21 @@ class LocalLibraryRepository @Inject constructor(
     ): Installation =
         withContext(Dispatchers.IO) {
             val entries = dao.byKey(slug, key).filter { gateway.exists(it.relPath.substringBeforeLast('/', ""), it.fileName) }
-            val folder = entries.singleOrNull()?.takeIf { extract && it.isDirectory && it.relPath == dir && it.downloadedByApp }
-            val files = if (folder != null) {
-                gateway.list(dir).map { f ->
-                    folder.copy(fileName = f.name, relPath = path(dir, f.name), isDirectory = f.isDirectory)
-                }
-            } else entries
-            installationFor(gateway.root.serialize(), dir, name, extract, files)
+            installationFor(gateway.root.serialize(), dir, name, extract, entries, gateway::list)
         }
 
-    internal suspend fun indexedFile(slug: String, name: String) = dao.byFileName(slug, name)
+    /** A short title alone is not evidence of which variant a file belongs to. */
+    internal suspend fun knownOtherVariant(slug: String, key: String, dir: String, name: String): Boolean {
+        val indexed = dao.byFileName(slug, name) ?: return false
+        return indexed.downloadedByApp && !indexed.isDirectory && indexed.relPath == path(dir, name) &&
+            indexed.nameKey != key && indexed.nameKey != Rom.nameKeyOf(name)
+    }
+
+    internal suspend fun hasUnidentifiedCopy(
+        gateway: FileGateway, slug: String, key: String, dir: String, alternates: List<String>,
+    ): Boolean = withContext(Dispatchers.IO) {
+        alternates.any { gateway.exists(dir, it) && !knownOtherVariant(slug, key, dir, it) }
+    }
 
     /**
      * Rebuilds the whole index. [extraDirs] carries slug -> folders for platforms that have no
@@ -117,7 +124,10 @@ class LocalLibraryRepository @Inject constructor(
             val seen = HashSet<String>()
             for (relDir in relDirs) {
                 val entries = runCatching { gw.list(relDir) }.getOrElse { e ->
-                    log.w("LocalLib", "scan failed for $platformSlug in $relDir", e); continue
+                    if (e is kotlinx.coroutines.CancellationException) throw e
+                    log.w("LocalLib", "scan failed for $platformSlug in $relDir", e)
+                    // A partial scan would lose the link between clean names and server releases.
+                    return@withLock
                 }
                 for (f in entries) {
                     if (isSidecar(f.name) || !seen.add(f.name)) continue

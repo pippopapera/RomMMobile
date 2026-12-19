@@ -83,8 +83,10 @@ class DownloadRepository @Inject constructor(
             else -> return EnqueueResult.NeedsFolder(platform, res)
         }
         val s = settings.snapshot()
-        val requested = rom.downloadFileName(s.preserveRomNames) ?: return EnqueueResult.MissingName
-        val folderPerGame = rom.hasMultipleFiles && rom.platformSlug in s.folderPerGameSlugs
+        val slug = rom.platformSlug.ifBlank { platform.slug }
+        val names = rom.downloadNames(s.preserveRomNames, slug) ?: return EnqueueResult.MissingName
+        val requested = names.requested
+        val folderPerGame = rom.hasMultipleFiles && slug in s.folderPerGameSlugs
         val targetRelDir = if (folderPerGame) "$relDir/${sanitizeFolder(rom.fsNameNoExt)}" else relDir
         val ext = requested.substringAfterLast('.', "").lowercase()
         val extract = when {
@@ -92,33 +94,29 @@ class DownloadRepository @Inject constructor(
             ext != "zip" && ext != "7z" -> false
             // An arcade zip IS the romset: MAME/FBNeo load it as one file and unpacking breaks
             // the game. The user's per-platform override still wins over this default.
-            rom.platformSlug in NEVER_EXTRACT_SLUGS -> s.extractOverrides[rom.platformSlug] ?: false
-            ext == "zip" -> s.extractOverrides[rom.platformSlug] ?: s.autoExtractZip
-            ext == "7z" -> s.extractOverrides[rom.platformSlug] ?: s.autoExtract7z
+            isArcadePlatform(slug) -> s.extractOverrides[slug] ?: false
+            ext == "zip" -> s.extractOverrides[slug] ?: s.autoExtractZip
+            ext == "7z" -> s.extractOverrides[slug] ?: s.autoExtract7z
             else -> false
         }
         val gateway = mapping.gateway() ?: return EnqueueResult.NoRoot
-        val installed = localLibrary.installation(gateway, rom.platformSlug, rom.nameKey, targetRelDir, requested, extract)
-        val other = rom.downloadFileName(!s.preserveRomNames)
+        val installed = localLibrary.installation(gateway, slug, rom.nameKey, targetRelDir, requested, extract)
+        val alternates = if (extract || approved != null) emptyList() else names.candidates - requested
         val fileName = when (installed) {
             Installation.Ambiguous -> return EnqueueResult.CheckLocalFiles
             Installation.Absent -> {
                 if (approved != null) return EnqueueResult.CheckLocalFiles
-                // A manual copy or a database rebuild may have lost the source key.
-                // Never infer ownership from a title shared by several variants.
-                if (!extract && other != null && other != requested &&
-                    withContext(Dispatchers.IO) { gateway.exists(targetRelDir, other) }
-                ) {
-                    val indexed = localLibrary.indexedFile(rom.platformSlug, other)
-                    if (indexed?.downloadedByApp != true || indexed.relPath != path(targetRelDir, other) ||
-                        indexed.nameKey == Rom.nameKeyOf(other))
-                        return EnqueueResult.CheckLocalFiles
-                }
-                requested
+                if (localLibrary.hasUnidentifiedCopy(gateway, slug, rom.nameKey, targetRelDir, alternates))
+                    return EnqueueResult.CheckLocalFiles
+                // Add a tag only if another known release already owns the short title.
+                if (!extract && !s.preserveRomNames && names.variant != null &&
+                    withContext(Dispatchers.IO) { gateway.exists(targetRelDir, requested) } &&
+                    localLibrary.knownOtherVariant(slug, rom.nameKey, targetRelDir, requested)
+                ) names.variant else requested
             }
             is Installation.Present -> {
                 // A legacy index key alone may match a sibling revision such as v1.1.zip.
-                if (!extract && installed.replacement.names.single() !in listOf(requested, other))
+                if (!extract && installed.replacement.names.single() !in names.candidates)
                     return EnqueueResult.CheckLocalFiles
                 if (approved != installed.replacement) return EnqueueResult.ConfirmReplacement(rom, installed.replacement)
                 if (extract) requested else approved.names.single()
@@ -143,8 +141,12 @@ class DownloadRepository @Inject constructor(
                 romId = rom.id,
                 sourceNameKey = rom.nameKey,
                 replacementJson = approved?.let { Json.encodeToString(it) },
+                romContextJson = Json.encodeToString(RomDownloadContext(
+                    serverStore.config.value.baseUrl, gateway.root.serialize(),
+                    if (fileName == requested) alternates else names.candidates - fileName,
+                )),
                 title = rom.name,
-                platformSlug = rom.platformSlug,
+                platformSlug = slug,
                 platformName = rom.platformName,
                 fileName = fileName,
                 url = url,
@@ -207,14 +209,6 @@ class DownloadRepository @Inject constructor(
     fun clearFinished() = engine.clearFinished()
 
     suspend fun hasOpen(): Boolean = dao.countOpen() > 0
-
-    private companion object {
-        /** Systems whose emulators read the archive itself; extracting it destroys the game. */
-        val NEVER_EXTRACT_SLUGS = setOf(
-            "arcade", "mame", "fbneo", "neogeoaes", "neogeomvs", "neo-geo", "neogeo",
-            "cps1", "cps2", "cps3", "daphne", "naomi", "atomiswave", "model2", "model3",
-        )
-    }
 
     private fun sanitizeFolder(name: String): String =
         name.replace(Regex("[\\\\/:*?\"<>|]"), "_").trim().trimEnd('.').ifEmpty { "game" }

@@ -151,7 +151,7 @@ Con `widthClass == EXPANDED` e `shape == LANDSCAPE`, la schermata piattaforma us
 | Stick destro | scroll continuo della lista |
 | A (`BUTTON_A`) | conferma / apri |
 | B (`BUTTON_B`) | indietro |
-| X (`BUTTON_X`) | **scarica** l'elemento a fuoco |
+| X (`BUTTON_X`) | In Installati, attiva la selezione multipla e poi chiede conferma per eliminare. Per scaricare, apri la scheda del gioco e scegli **Scarica**. |
 | Y (`BUTTON_Y`) | commuta griglia / lista |
 | L1 / R1 | lettera precedente / successiva su ogni lista con indice di lettere (`char_index`, griglia Piattaforme); ripetizione se tenuti premuti |
 | L2 / R2 | sezione precedente / successiva (Piattaforme, Collezioni, Installati, Cerca) |

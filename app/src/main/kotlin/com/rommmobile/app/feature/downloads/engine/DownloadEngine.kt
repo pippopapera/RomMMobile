@@ -14,6 +14,7 @@ import com.rommmobile.app.data.db.DownloadEntity
 import com.rommmobile.app.data.db.DownloadState
 import com.rommmobile.app.data.mapping.MappingRepository
 import com.rommmobile.app.data.prefs.SettingsStore
+import com.rommmobile.app.data.repo.AuthRepository
 import com.rommmobile.app.data.repo.LocalLibraryRepository
 import com.rommmobile.app.di.ApplicationScope
 import com.rommmobile.app.di.DownloadClient
@@ -34,6 +35,7 @@ import okhttp3.OkHttpClient
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
 import javax.inject.Inject
+import javax.inject.Provider
 import javax.inject.Singleton
 
 /**
@@ -51,6 +53,7 @@ class DownloadEngine @Inject constructor(
     private val localLibrary: LocalLibraryRepository,
     @DownloadClient private val client: OkHttpClient,
     private val serverStore: com.rommmobile.app.core.network.ServerStore,
+    private val auth: Provider<AuthRepository>,
     private val log: FileLogger,
     @ApplicationScope private val scope: CoroutineScope,
 ) {
@@ -95,13 +98,11 @@ class DownloadEngine @Inject constructor(
     private suspend fun pruneStagingLeftovers() {
         val gw = runCatching { mapping.gateway() }.getOrNull() ?: return
         val open = dao.observeOpen().first().map { ".romm-" + it.id + ".tmp" }.toSet()
+        val now = System.currentTimeMillis()
         for (m in mapping.observeAll().first()) {
-            val entries = runCatching { gw.list(m.relDir) }.getOrNull() ?: continue
+            val entries = runCatching { gw.stagingEntries(m.relDir) }.getOrNull() ?: continue
             for (e in entries) {
-                val stale = (e.name.startsWith(".romm-") && e.name.endsWith(".tmp") && e.name !in open) ||
-                    (e.name.startsWith(".") && e.name.endsWith(".rommpart"))
-                if (stale) {
-                    runCatching { gw.delete(m.relDir, e.name) }
+                if (e.isAbandonedStaging(open, now) && runCatching { gw.delete(m.relDir, e.name) }.getOrDefault(false)) {
                     log.i("Download", "removed leftover ${m.relDir}/${e.name}")
                 }
             }
@@ -136,9 +137,11 @@ class DownloadEngine @Inject constructor(
         stopRequested = false
         completedInRun = false
         var deferred = false
+        var firstBatch = true
         while (!stopRequested) {
-            val launched = schedulerLock.withLock { fillSlots() }
+            val launched = schedulerLock.withLock { fillSlots(firstBatch) }
             if (launched == null) { deferred = true; break }
+            if (launched > 0) firstBatch = false
             val open = dao.countOpen()
             if (open == 0 && running.isEmpty()) break
             onSummary(summary())
@@ -150,7 +153,7 @@ class DownloadEngine @Inject constructor(
     }
 
     /** Starts as many pending tasks as concurrency allows. Null = network not usable now. */
-    private suspend fun fillSlots(): Int? {
+    private suspend fun fillSlots(firstBatch: Boolean): Int? {
         val s = settings.snapshot()
         if (!networkUsable(s.wifiOnly)) {
             if (running.isEmpty()) return null
@@ -158,7 +161,18 @@ class DownloadEngine @Inject constructor(
         }
         val free = s.concurrency - running.size
         if (free <= 0) return 0
-        val next = dao.nextPending(free).filter { !running.containsKey(it.id) }
+        var next = dao.nextPending(free).filter { !running.containsKey(it.id) }
+        // A worker can wake up without an Activity, or lose its LAN mid-transfer.
+        // Reuse the foreground LAN-first policy once per batch, including retries
+        // after abrupt EOF (an IOException, not necessarily a SocketException).
+        if (next.isNotEmpty() && (firstBatch || next.any { it.error != null }) &&
+            !serverStore.config.value.remoteUrl.isNullOrBlank()
+        ) {
+            auth.get().selectEndpoint()
+            // A pause, cancellation or network change can happen during the probes.
+            if (!networkUsable(settings.snapshot().wifiOnly)) return if (running.isEmpty()) null else 0
+            next = dao.nextPending(free).filter { !running.containsKey(it.id) }
+        }
         for (e in next) launchTask(e)
         return next.size
     }

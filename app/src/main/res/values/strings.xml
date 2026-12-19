@@ -129,15 +129,17 @@
     <!-- downloads -->
     <string name="dl_subtitle">%1$d active · %2$d waiting</string>
     <string name="dl_empty">No downloads</string>
-    <string name="dl_empty_hint">Press X on a game, or open it and choose Download.</string>
+    <string name="dl_empty_hint">Open a game and choose Download.</string>
     <string name="dl_section_active">Active</string>
     <string name="dl_section_waiting">Waiting</string>
     <string name="dl_section_failed">Failed</string>
     <string name="dl_section_done">Completed</string>
-    <string name="dl_attempts">Attempts: %d</string>
+    <string name="dl_attempts">Retries %d</string>
     <string name="dl_err_no_root">No ROM folder configured</string>
     <string name="dl_err_no_space">Not enough free space on the destination</string>
     <string name="dl_err_hash">The file arrived corrupted (checksum mismatch); it was discarded</string>
+    <string name="dl_err_html_response">The server returned a web page. Check your sign-in and try again.</string>
+    <string name="dl_err_invalid_archive">Empty or invalid archive. Check the file on the server.</string>
     <string name="dl_err_truncated">The connection dropped before the end; it will resume from where it stopped</string>
     <string name="dl_err_move">Could not write into the platform folder</string>
     <string name="dl_err_auth">Access refused by the server: sign in again</string>
@@ -187,9 +189,10 @@
     <string name="rom_names_question">How should we name your ROMs?</string>
     <string name="rom_names_original">Keep the original file name</string>
     <string name="rom_names_title">Use the game title</string>
-    <string name="rom_names_original_hint">Keep region, revision, patch tags and extension.</string>
-    <string name="rom_names_title_hint">Use the RomM title with the original extension.</string>
-    <string name="rom_names_note">You can change this in Settings → Downloads. It applies to new downloads. Files inside archives keep their own names.</string>
+    <string name="rom_names_original_hint">Keep original names on every system to tell regions, revisions and patches apart.</string>
+    <string name="rom_names_title_hint">Use the RomM title for shorter names. Keep the original name when an arcade emulator needs it.</string>
+    <string name="rom_names_note">Existing and extracted files keep their names. Reinstalling under a different name may cause RetroArch to use a different save.</string>
+    <string name="dl_err_library_changed">The server or ROM folder changed. Restore the previous settings or start a new download.</string>
     <string name="rom_name_missing">RomM did not provide a valid file name. Refresh the game details and try again.</string>
     <string name="rom_name_taken">Another file uses this name. Try the original name or check the destination folder.</string>
     <string name="settings_extract_zip">Unpack .zip</string>

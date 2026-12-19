@@ -39,7 +39,7 @@ class Extractor(private val gateway: FileGateway, private val approvedNames: Lis
                     coroutineContext.ensureActive()
                     if (abort()) throw Aborted()
                     val entry = zip.nextEntry ?: break
-                    val name = sanitize(entry.name) ?: continue
+                    val name = archiveMemberName(entry.name) ?: continue
                     if (entry.isDirectory) { gateway.ensureDir(joinRel(staging, name)); top += name.substringBefore('/'); continue }
                     top += name.substringBefore('/')
                     written += writeMember(staging, name, zip, abort) { onProgress(counting.count) }
@@ -64,7 +64,7 @@ class Extractor(private val gateway: FileGateway, private val approvedNames: Lis
                     coroutineContext.ensureActive()
                     if (abort()) throw Aborted()
                     val entry = sz.nextEntry ?: break
-                    val name = sanitize(entry.name) ?: continue
+                    val name = archiveMemberName(entry.name) ?: continue
                     if (entry.isDirectory) { gateway.ensureDir(joinRel(staging, name)); top += name.substringBefore('/'); continue }
                     top += name.substringBefore('/')
                     val memberStream = sz.getInputStream(entry)
@@ -110,30 +110,29 @@ class Extractor(private val gateway: FileGateway, private val approvedNames: Lis
      * moved files are the only remaining copies and must not be deleted.
      */
     private fun finish(relDir: String, staging: String, top: List<String>, written: Long): Result {
+        if (top.isEmpty() || written == 0L) throw InvalidDownload("invalid_archive")
         // Check the whole set before moving any member, including multi-disc playlists.
         if (approvedNames != null) {
             if (top.sorted() != approvedNames || gateway.list(staging).any { it.isDirectory }) throw Conflict()
             if (gateway.list(relDir).any { it.isDirectory && it.name in top }) throw Conflict()
         }
-        if (top.any { gateway.exists(relDir, it) != (approvedNames != null) }) throw Conflict()
+        val replacing = approvedNames != null
+        if (top.any { gateway.exists(relDir, it) != replacing }) throw Conflict()
         val stagingName = staging.substringAfterLast('/')
         val moved = ArrayList<String>(top.size)
-        for (name in top) {
-            if (!gateway.moveWithin(staging, name, relDir)) {
-                if (approvedNames == null) moved.forEach { runCatching { gateway.delete(relDir, it) } }
-                throw IOException("cannot move $name into place")
+        try {
+            for (name in top) {
+                // Another download may have published a member while earlier files were moving.
+                if (top.size > 1 && gateway.exists(relDir, name) != replacing) throw Conflict()
+                if (!gateway.moveWithin(staging, name, relDir)) throw IOException("cannot move $name into place")
+                moved += name
             }
-            moved += name
+        } catch (t: Throwable) {
+            if (!replacing) moved.forEach { runCatching { gateway.delete(relDir, it) } }
+            throw t
         }
         gateway.delete(relDir, stagingName)
         return Result(top, written)
-    }
-
-    private fun sanitize(raw: String): String? {
-        val n = raw.replace('\\', '/').trimStart('/')
-        if (n.isEmpty() || n.startsWith("__MACOSX/") || n.split('/').any { it == ".." || it == "." } ) return null
-        if (n.substringAfterLast('/') == ".DS_Store" || n.substringAfterLast('/').startsWith("._")) return null
-        return n
     }
 
     private fun joinRel(a: String, b: String): String = when {

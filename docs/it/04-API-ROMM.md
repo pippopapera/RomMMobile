@@ -44,7 +44,7 @@ Risposta: `{ items, total, limit, offset, char_index }`.
 - **`char_index`** è la mappa lettera → offset: è ciò che alimenta la barra alfabetica. `romm-mobile` lo ignorava, noi ci costruiamo sopra il fast-scroll.
 - Mappare direttamente su Paging 3 (`limit`/`offset`).
 
-Campi utili di una ROM: `id`, `name`, `fs_name` (nome file reale, **da usare invariato**), `fs_size_bytes`, `platform_id`, `platform_slug`, `regions`, `revision`, `md5_hash`/`sha1_hash`/`crc_hash`, `path_cover_small`/`path_cover_large`, `url_cover`, `siblings`, `files[]`, `first_release_date`, `summary`, `genres`.
+I campi utili per una ROM includono `id`, `name`, `fs_name` (nome di origine sul server), `fs_size_bytes`, `platform_id`, `platform_slug`, `regions`, `revision`, `md5_hash`/`sha1_hash`/`crc_hash`, `path_cover_small`/`path_cover_large`, `url_cover`, `siblings`, `files[]`, `first_release_date`, `summary` e `genres`.
 
 Dettaglio: `GET /api/roms/{id}`.
 

@@ -90,10 +90,10 @@ File in `app/src/main/assets/platform_map.json` (copia in `assets/` di questo re
 
 ## 5. Regole sui file scaricati
 
-1. **Nome invariato**: si usa `fs_name` del server. È già No-Intro/Redump e ogni frontend ci fa lo scraping sopra.
-2. **Archivi**: `.zip` estratto di default; `.7z` lasciato intero di default (ES-DE e RetroArch lo leggono; estrarlo peggiora e basta). Entrambi i comportamenti sono impostabili, anche per singola piattaforma.
+1. **Nomi dei file.** Usare il titolo di RomM sulle nuove installazioni. Conservare il nome originale quando richiesto dall’utente o dal sistema arcade. Mantenere i nomi dei file dentro gli archivi. Reinstallare con un altro nome può far usare a RetroArch un salvataggio diverso.
+2. **Archivi.** Per impostazione iniziale estrarre gli ZIP, tranne i set arcade, e lasciare intatti i 7z. Sono disponibili eccezioni per piattaforma. Estrarre sempre gli archivi generati dal server per i giochi composti da più file.
 3. **Giochi multi-file / multi-disco**: RomM li serve come zip al volo contenente un `.m3u`. Destinazione: **sottocartella per gioco** dentro la cartella di piattaforma (`ROMs/psx/Final Fantasy VII/` con dentro i `.chd`/`.bin`/`.cue` e il `.m3u`). ES-DE gestisce correttamente sia il `.m3u` nella cartella di sistema sia la sottocartella; il `.m3u` va comunque lasciato dove il frontend lo vede. Comportamento configurabile per piattaforma (`flat` o `folder-per-game`), default `folder-per-game` per psx, ps2, saturn, segacd, dreamcast, pcenginecd, 3do, neogeocd.
-4. **Nessun file parziale** nella cartella del frontend: si scrive in cache privata, si verifica, si sposta.
+4. **File temporanei.** Usare la cache privata durante il download e nomi nascosti per le copie temporanee e le cartelle di estrazione.
 5. **Duplicati**: se esiste già un file con lo stesso nome (o la versione estratta o compressa dello stesso nome), il download viene marcato "già presente" e saltato, con possibilità di forzare.
 6. **BIOS/firmware**: sezione separata. Sorgente `GET /api/firmware`, destinazione **`RetroArch/system/`** (percorso configurabile), non le cartelle di piattaforma. L'utente ha già un pack BIOS completo per RetroArch: la funzione serve solo a colmare i buchi, quindi mai sovrascrivere un file esistente senza chiedere.
 

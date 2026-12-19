@@ -1,7 +1,18 @@
 package com.rommmobile.app.data.repo
 
+import com.rommmobile.app.core.storage.FileInfo
 import com.rommmobile.app.data.db.LocalFileEntity
 import kotlinx.serialization.Serializable
+
+/** Captured once, so a paused download cannot silently change libraries or destinations. */
+@Serializable
+internal data class RomDownloadContext(
+    val server: String?,
+    val root: String,
+    val alternates: List<String>,
+) {
+    fun matches(baseUrl: String?, storageRoot: String): Boolean = server == baseUrl && root == storageRoot
+}
 
 /** The destination approved in the dialog, also persisted for paused downloads. */
 @Serializable
@@ -32,11 +43,18 @@ internal fun installationFor(
     fileName: String,
     extract: Boolean,
     installed: List<LocalFileEntity>,
+    readFolder: ((String) -> List<FileInfo>)? = null,
 ): Installation {
     if (installed.isEmpty()) return Installation.Absent
-    // A folder-per-game scan indexes the parent folder alone. Do not treat it as a
-    // single playable file or allow an unrelated folder to be replaced.
-    val entries = installed.filterNot { extract && it.isDirectory && it.relPath == dir }
+    // A rescan indexes only the folder, even when a failed extraction left it empty.
+    // Allow a retry into an empty folder without claiming any unrelated contents.
+    val folder = installed.singleOrNull()?.takeIf { extract && it.isDirectory && it.relPath == dir }
+    val entries = if (folder != null) {
+        val children = readFolder?.invoke(dir) ?: return Installation.Ambiguous
+        if (children.isEmpty()) return Installation.Absent
+        if (!folder.downloadedByApp) return Installation.Ambiguous
+        children.map { f -> folder.copy(fileName = f.name, relPath = path(dir, f.name), isDirectory = f.isDirectory) }
+    } else installed.filterNot { extract && it.isDirectory && it.relPath == dir }
     if (entries.isEmpty() || entries.any { it.isDirectory || it.relPath != path(dir, it.fileName) }) return Installation.Ambiguous
     if (!extract) {
         val existing = entries.singleOrNull() ?: return Installation.Ambiguous

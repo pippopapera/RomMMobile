@@ -1,6 +1,7 @@
 package com.rommmobile.app
 
 import com.google.common.truth.Truth.assertThat
+import com.rommmobile.app.core.storage.FileInfo
 import com.rommmobile.app.data.db.LocalFileEntity
 import com.rommmobile.app.data.repo.Installation
 import com.rommmobile.app.data.repo.RomReplacement
@@ -20,6 +21,21 @@ class RomInstallationTest {
 
     @Test fun firstDownloadNeedsNoConfirmation() {
         assertThat(resolve(full).permits(null, full)).isTrue()
+    }
+
+    @Test fun retryAfterScanCanUseEmptyDestinationButNeverReplaceUnrelatedFiles() {
+        val dir = "psx/Pilot"
+        val folder = entry("Pilot", "psx", directory = true).copy(downloadedByApp = false)
+        val file = FileInfo("Pilot.m3u", false, 10, 0)
+        fun resolveFolder(row: LocalFileEntity, vararg children: FileInfo) =
+            installationFor("direct:ROMs", dir, "Pilot.zip", true, listOf(row)) { children.toList() }
+        assertThat(resolveFolder(folder)).isEqualTo(Installation.Absent)
+        assertThat(resolveFolder(folder, file)).isEqualTo(Installation.Ambiguous)
+        val known = folder.copy(downloadedByApp = true)
+        assertThat(resolveFolder(known, file)).isEqualTo(Installation.Present(
+            RomReplacement("direct:ROMs", dir, listOf("Pilot.m3u"), true)
+        ))
+        assertThat(resolveFolder(known, file.copy(isDirectory = true))).isEqualTo(Installation.Ambiguous)
     }
 
     @Test fun bothNamingModesOnlyReplaceTheInstalledName() {

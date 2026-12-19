@@ -102,6 +102,8 @@ data class DownloadEntity(
     val sourceNameKey: String? = null,
     /** Exact files confirmed by the user. A retry must not replace a different installation. */
     val replacementJson: String? = null,
+    /** New ROMs record the server, root and alternate names for rechecks on resume. */
+    val romContextJson: String? = null,
 )
 
 /** Index of files physically present in mapped folders, keyed by normalized name. */

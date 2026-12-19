@@ -72,8 +72,8 @@ I download sopravvivono all'uscita dall'app: coda persistita su DB, servizio in 
 
 ## 7. Regole non negoziabili
 
-1. **Mai un file parziale nella cartella del frontend.** Si scarica in cache privata dell'app come `.part`, si verifica, poi si sposta. Un ES-DE che scansiona a metà download non deve vedere nulla.
-2. **Nomi di file: si usa `fs_name` del server, invariato.** È già il nome corretto (No-Intro/Redump); qualunque rinomina rompe lo scraping del frontend.
-3. **Un gioco già presente non si riscarica.** Il controllo è per nome file esatto (più varianti estratte/compresse note), mai per sottostringa.
+1. **Escludere i download incompleti dalla lista dei giochi.** L’app scarica in un file `.part` nella cache privata, lo verifica e lo sposta. Uno spegnimento improvviso può lasciare temporanei nascosti nella cartella di destinazione.
+2. **Nomi dei file.** Le nuove installazioni usano il titolo di RomM. Si può scegliere il nome originale per tutti i sistemi. I set arcade identificati dal nome lo conservano sempre.
+3. **Giochi già presenti.** Chiedere conferma prima di riscaricare il gioco e conservare il nome esistente. In caso di corrispondenza ambigua, chiedere di controllare i file locali.
 4. **Nessuna azione distruttiva senza conferma esplicita**, e mai su file che l'app non ha scaricato.
 5. **Un gioco malformato non deve far cadere la lista.** Ogni item si renderizza in modo difensivo, campi opzionali nullable con default.

@@ -72,8 +72,8 @@ Downloads survive leaving the app: queue persisted in the DB, foreground service
 
 ## 7. Non-negotiable rules
 
-1. **Never a partial file in the frontend's folder.** The file is downloaded into the app's private cache as `.part`, verified, then moved. An ES-DE scanning halfway through a download must see nothing.
-2. **File names: the server's `fs_name` is used, unchanged.** It is already the correct name (No-Intro/Redump); any rename breaks the frontend's scraping.
-3. **A game already on the device is not downloaded again.** The check is by exact file name (plus known extracted/compressed variants), never by substring.
+1. **Keep incomplete downloads out of the game list.** Download to a private `.part` file, check it and move it into place. A sudden shutdown can leave hidden temporary files in the destination folder.
+2. **File names.** New installs default to the RomM title. Users can opt into original names for all systems. Arcade sets that depend on the name always keep it.
+3. **Existing games.** Ask for confirmation before downloading an installed game again. Keep the existing file name. If the match is ambiguous, ask the user to check the local files.
 4. **No destructive action without explicit confirmation**, and never on files the app did not download.
 5. **A malformed game must not bring down the list.** Every item renders defensively, optional fields nullable with defaults.

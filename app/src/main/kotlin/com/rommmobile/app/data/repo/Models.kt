@@ -91,12 +91,23 @@ data class Rom(
         fun nameKeyOf(fileName: String): String {
             var s = fileName.lowercase().trim()
             // Strip one archive extension and one inner extension: "game.bin.zip" -> "game".
-            for (ext in ARCHIVE_EXTS) if (s.endsWith(ext)) { s = s.removeSuffix(ext); break }
+            val archive = ARCHIVE_EXTS.firstOrNull { s.endsWith(it) }
+            if (archive != null) {
+                s = s.removeSuffix(archive)
+                // "Game v1.1.zip" and "Game v1.2.zip" are different releases.
+                // Only discard a second suffix we know to be a file extension.
+                if (s.substringAfterLast('.', "") !in INNER_EXTS) return s
+            }
             val dot = s.lastIndexOf('.')
             if (dot > 0 && s.length - dot <= 6) s = s.substring(0, dot)
             return s
         }
         private val ARCHIVE_EXTS = listOf(".zip", ".7z", ".rar")
+        private val INNER_EXTS = setOf(
+            "bin", "rom", "iso", "cue", "chd", "img", "pbp", "cso", "gdi", "cdi", "rvz", "wbfs",
+            "gba", "gb", "gbc", "nds", "3ds", "nes", "fds", "smc", "sfc", "n64", "v64", "z64",
+            "md", "gen", "32x", "gg", "sms", "pce", "ngp", "ngc", "ws", "wsc", "a26", "a78", "lnx",
+        )
     }
 }
 

@@ -69,16 +69,14 @@ class AlphabetRailQaActivity : ComponentActivity() {
         }
     }
 
-    override fun dispatchKeyEvent(event: KeyEvent): Boolean {
-        val direction = when (event.keyCode) {
+    override fun onKeyDown(keyCode: Int, event: KeyEvent): Boolean {
+        val direction = when (keyCode) {
             KeyEvent.KEYCODE_BUTTON_L1 -> -1
             KeyEvent.KEYCODE_BUTTON_R1 -> 1
-            else -> return super.dispatchKeyEvent(event)
+            else -> return super.onKeyDown(keyCode, event)
         }
-        if (event.action == KeyEvent.ACTION_DOWN) {
-            val candidates = if (direction > 0) (selected + 1)..letters.lastIndex else (selected - 1) downTo 0
-            candidates.firstOrNull { letters[it].offset != null }?.let { selected = it }
-        }
+        val candidates = if (direction > 0) (selected + 1)..letters.lastIndex else (selected - 1) downTo 0
+        candidates.firstOrNull { letters[it].offset != null }?.let { selected = it }
         return true
     }
 }

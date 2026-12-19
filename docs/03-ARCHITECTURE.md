@@ -105,12 +105,12 @@ PENDING -> DOWNLOADING -> VERIFYING -> [EXTRACTING] -> MOVING -> COMPLETED
 - Execution in a **Foreground Service** with a progress notification and pause/cancel actions; WorkManager for scheduling and constraints (Wi-Fi only, optional).
 - Configurable concurrency 1–5, default **2**.
 - Deduplication by `rom_id + file_name`: pressing download twice does not enqueue twice.
-- Write into the app's private cache as `<name>.part`, then verify, then `move` into the destination folder. Never write directly into the frontend's folder.
+- Download to `<id>.part` in the private cache and validate before moving. On startup, check mapped platform folders for hidden temporary files left by the app. Skip recent files, unknown timestamps and active extraction folders.
 - **Resume with HTTP Range** (the RomM server answers 206, verified): on resume the app sends `Range: bytes=<downloaded>-`; if the server answers 200 instead of 206, the download restarts from zero.
-- **Integrity check**: if the server exposes `md5`/`sha1`/`crc` for the file, the hash is computed in streaming during the download and compared before the move. Failure = file discarded and retry.
+- **File checks.** Compare MD5, SHA-1 or CRC when available for files other than ZIP, 7z and RAR. Reject unexpected HTML. For ZIP files, check the directory and read the first byte of a usable entry. This check does not verify every member’s CRC.
 - Free-space check before starting, taking into account that an extraction temporarily needs 2–3 times the size of the archive.
 - Real cancellation: `call.cancel()` and deletion of the `.part`.
-- Retry with exponential backoff (3 attempts: 2 s, 8 s, 30 s) on network errors; no automatic retry on 401/403/404.
+- Allow up to eight retries for connection failures and three for other retryable errors. Wait 2 seconds, then 8, then 30 between attempts. Unexpected HTML and invalid archive validation errors stop the transfer without automatic retries.
 - Extraction: **streaming** with `ZipInputStream`/`SevenZFile` directly onto the `FileGateway`, never loading into memory (their crashes on large zips came from there); internal subfolders preserved.
 - The "extract automatically" setting is on by default for `.zip`, **off for `.7z`** (ES-DE and RetroArch read `.7z` natively: it is often better to leave it intact).
 
@@ -119,7 +119,7 @@ The service publishes a `StateFlow` of the progress, sampled at 2–4 Hz for the
 
 ## 6. Network
 
-- Base URL normalised and saved once; support for both `http://IP:port` (LAN) and `https://domain` (Cloudflare Tunnel) **without reconfiguration**: the app stores a server profile with both addresses and tries the reachable one first (LAN if the gateway matches, otherwise remote).
+- A server profile can store a LAN URL and a remote URL. With both configured, the download worker checks the LAN when it starts a batch and on retries, even in the background. Two failed LAN probes select the remote URL. An individual download failure alone does not force a switch.
 - `networkSecurityConfig` with `cleartextTrafficPermitted` limited to private addresses (10/8, 172.16/12, 192.168/16, `.local`) and HTTPS for everything else.
 - Optional support for **Cloudflare Access**: two fields in Settings (`CF-Access-Client-Id`, `CF-Access-Client-Secret`) added as headers on every request when set. Without this, a protected tunnel returns login HTML and the app looks broken.
 - Timeouts: connect 10 s, read 30 s, write 30 s, **no call timeout on downloads**.

@@ -124,8 +124,11 @@ class DownloadsViewModel @Inject constructor(
 fun downloadErrorText(context: Context, code: String?): String = when {
     code == null -> ""
     code == "no_root" -> context.getString(R.string.dl_err_no_root)
+    code == "library_changed" -> context.getString(R.string.dl_err_library_changed)
     code == "no_space" -> context.getString(R.string.dl_err_no_space)
     code == "hash_mismatch" -> context.getString(R.string.dl_err_hash)
+    code == "html_response" -> context.getString(R.string.dl_err_html_response)
+    code == "invalid_archive" -> context.getString(R.string.dl_err_invalid_archive)
     code == "name_taken" -> context.getString(R.string.rom_name_taken)
     code == "duplicate_rom" -> context.getString(R.string.rom_check_local)
     code == "truncated" || code == "range_reset" -> context.getString(R.string.dl_err_truncated)
@@ -290,7 +293,7 @@ private fun DownloadRow(e: DownloadEntity, p: DownloadProgress?, onFocus: () -> 
             Spacer(Modifier.height(6.dp))
             LinearProgressIndicator(progress = { percent / 100f }, modifier = Modifier.fillMaxWidth().height(3.dp), color = if (state == DownloadState.PAUSED) colors.gray else colors.primary, trackColor = colors.toplayer, drawStopIndicator = {})
         }
-        if (state == DownloadState.FAILED) {
+        if (state == DownloadState.FAILED && e.attempt > 0) {
             Row(Modifier.padding(top = 4.dp), verticalAlignment = Alignment.CenterVertically) {
                 Icon(Icons.Rounded.ErrorOutline, null, tint = colors.red, modifier = Modifier.size(14.dp))
                 Spacer(Modifier.width(4.dp))

@@ -90,10 +90,10 @@ File in `app/src/main/assets/platform_map.json` (copy in `assets/` of this repo)
 
 ## 5. Rules for downloaded files
 
-1. **Unchanged name**: the server's `fs_name` is used. It is already No-Intro/Redump and every frontend scrapes on top of it.
-2. **Archives**: `.zip` is extracted by default; `.7z` is left intact by default (ES-DE and RetroArch read it; extracting it only makes things worse). Both behaviours are configurable, also per platform.
+1. **File names.** Use the RomM title by default on new installs. Keep the original name if requested or required by the arcade system. Preserve the names of files inside archives. Reinstalling under another name can make RetroArch use a different save.
+2. **Archives.** By default, extract ZIP files except for arcade sets and keep 7z files intact. Platform settings can override these defaults. Always extract server-generated bundles for multi-file games.
 3. **Multi-file / multi-disc games**: RomM serves them as an on-the-fly zip containing an `.m3u`. Destination: **one folder per game** inside the platform folder (`ROMs/psx/Final Fantasy VII/` containing the `.chd`/`.bin`/`.cue` files and the `.m3u`). ES-DE correctly handles both the `.m3u` in the system folder and the subfolder; the `.m3u` must in any case be left where the frontend sees it. Behaviour configurable per platform (`flat` or `folder-per-game`), default `folder-per-game` for psx, ps2, saturn, segacd, dreamcast, pcenginecd, 3do, neogeocd.
-4. **No partial files** in the frontend folder: write to the private cache, verify, move.
+4. **Temporary files.** Use the private cache during download and hidden names for temporary copies and extraction folders.
 5. **Duplicates**: if a file with the same name (or the extracted or compressed version of the same name) already exists, the download is marked "already on the device" and skipped, with the option to force it.
 6. **BIOS/firmware**: separate section. Source `GET /api/firmware`, destination **`RetroArch/system/`** (configurable path), not the platform folders. Users typically already have a complete BIOS pack for RetroArch: the feature only serves to fill the gaps, so never overwrite an existing file without asking.
 
