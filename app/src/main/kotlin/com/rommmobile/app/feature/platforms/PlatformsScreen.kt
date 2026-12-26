@@ -25,7 +25,9 @@ import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.SportsEsports
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -38,6 +40,8 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.input.InputMode
+import androidx.compose.ui.platform.LocalInputModeManager
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
@@ -57,6 +61,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import com.rommmobile.app.core.design.PadBar
 import com.rommmobile.app.core.input.GamepadAction
 import com.rommmobile.app.feature.library.AlphabetRail
+import com.rommmobile.app.feature.library.letterAtAnchor
 import com.rommmobile.app.feature.library.step
 import com.rommmobile.app.feature.library.LetterEntry
 import androidx.compose.foundation.layout.heightIn
@@ -69,11 +74,15 @@ import com.rommmobile.app.core.design.EmptyState
 import com.rommmobile.app.core.design.ErrorState
 import com.rommmobile.app.core.design.OfflineBanner
 import com.rommmobile.app.core.design.PlatformIcon
+import com.rommmobile.app.core.design.RommIcon as Icon
 import com.rommmobile.app.core.design.RommTheme
+import com.rommmobile.app.core.design.PopoEncounter
+import com.rommmobile.app.core.design.rememberPopoEncounter
 import com.rommmobile.app.core.design.RommTopBar
 import com.rommmobile.app.core.design.Skeleton
 import com.rommmobile.app.core.design.StatusPill
 import com.rommmobile.app.core.design.gamepadFocus
+import com.rommmobile.app.core.design.gamepadFocusIcon
 import com.rommmobile.app.core.design.gamepadFocusRing
 import androidx.compose.foundation.gestures.LocalBringIntoViewSpec
 import androidx.compose.foundation.lazy.grid.itemsIndexed
@@ -83,6 +92,7 @@ import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.foundation.focusGroup
 import com.rommmobile.app.core.input.GridBringIntoViewSpec
+import com.rommmobile.app.core.input.GridFocusCoordinator
 import com.rommmobile.app.core.input.gridDpadNavigation
 import com.rommmobile.app.core.input.gridFocusItem
 import com.rommmobile.app.core.input.rememberGridFocusCoordinator
@@ -156,7 +166,7 @@ fun PlatformsScreen(
     Column(Modifier.fillMaxSize()) {
         // "remoto" next to the version is the one visible sign that requests are going out through
         // the tunnel: every cover and every page is then slow, and the fix is the network, not the app.
-        RommTopBar(title = stringResource(R.string.section_platforms), subtitle = version?.let { if (remote) "RomM $it · $remoteLabel" else "RomM $it" })
+        RommTopBar(title = stringResource(R.string.section_platforms), district = R.drawable.popo_skyline, subtitle = version?.let { if (remote) "RomM $it · $remoteLabel" else "RomM $it" })
         // retryOnline, not vm.refresh: only that re-runs endpoint selection, and being on the
         // wrong endpoint is exactly the state this banner describes.
         OfflineBanner(visible = offline, onRetry = { appVm.retryOnline(); vm.refresh() })
@@ -193,19 +203,37 @@ private fun lettersOf(platforms: List<Platform>): List<LetterEntry> {
     }
 }
 
+// Isolate the cursor read so each step only restarts this effect. The caller still
+// checks restoration when the effect runs and saves the cursor at that moment.
+@Composable
+internal fun RecordPlatformCursor(gridFocus: GridFocusCoordinator, record: (Int) -> Unit) {
+    LaunchedEffect(gridFocus.cursor) { record(gridFocus.cursor) }
+}
+
 @Composable
 fun PlatformGrid(platforms: List<Platform>, base: String?, onOpen: (Platform) -> Unit) {
     val layout = RommTheme.layout
     val state = rememberLazyGridState()
     val hasGamepad by rememberHasGamepad()
     val gridFocus = rememberGridFocusCoordinator(state)
+    val inputMode = LocalInputModeManager.current
     // Survives leaving for a library and coming back: without it the pad cursor was reset to the
     // first console every time, which throws away a long scroll.
     var lastFocused by rememberSaveable { mutableIntStateOf(0) }
     val letters = remember(platforms) { lettersOf(platforms) }
+    val pivot = if (RommTheme.isPopo) remember { PlatformPivot() } else null
     BoxWithConstraints(Modifier.fillMaxSize()) {
         val railWidth = if (letters.any { it.offset != null }) layout.alphabetRailWidth else 0.dp
-        val columns = ((maxWidth - railWidth) / layout.platformMinCell).toInt().coerceIn(2, layout.maxColumns)
+        val normal = ((maxWidth - railWidth) / layout.platformMinCell).toInt().coerceIn(2, layout.maxColumns)
+        val adapt = RommTheme.isPopo && layout.fontScale <= 1.1f
+        val rows = when { maxHeight >= 424.dp -> 3; maxHeight >= 270.dp -> 2; else -> 1 }
+        val slots = (platforms.size + rows - 1) / rows
+        val columns = if (adapt && slots == normal + 1 && slots <= layout.maxColumns &&
+            (maxWidth - railWidth) / slots >= 121.dp) slots else normal
+        val inset = if (adapt) 6.dp else layout.padding
+        val cellWidth = (maxWidth - railWidth - layout.padding*2 - layout.gap*(columns-1)) / columns
+        val cellHeight = (maxHeight - inset*2 - layout.gap*(rows-1) - 3.dp) / rows
+        val imageSide = if (adapt) minOf(cellWidth*.78f, cellHeight-68.dp, 104.dp).coerceAtLeast(48.dp) else null
         LaunchedEffect(columns, platforms.size) {
             gridFocus.columns = columns
             gridFocus.itemCount = platforms.size
@@ -214,14 +242,33 @@ fun PlatformGrid(platforms: List<Platform>, base: String?, onOpen: (Platform) ->
         // the saved one has been restored, or coming back from a library always lands on the first
         // console again - which is the bug this whole block exists to fix.
         var restored by remember { mutableStateOf(false) }
-        LaunchedEffect(platforms.size) {
+        LaunchedEffect(platforms.size, pivot) {
             if (platforms.isEmpty()) return@LaunchedEffect
             val target = lastFocused.coerceIn(0, platforms.lastIndex)
             kotlinx.coroutines.delay(80)
-            if (hasGamepad) gridFocus.focusAt(target) else if (target > 0) state.scrollToItem(target)
-            restored = true
+            val restorePivot = pivot?.takeIf {
+                hasGamepad && !restored && target > 0 &&
+                    (state.firstVisibleItemIndex > 0 || state.firstVisibleItemScrollOffset > 0)
+            }
+            restorePivot.restoreFocus {
+                if (hasGamepad) {
+                    if (restorePivot != null && inputMode.inputMode == InputMode.Touch) {
+                        val layout = state.layoutInfo
+                        layout.visibleItemsInfo.firstOrNull { it.index == target }?.let { item ->
+                            restorePivot.holdSavedRow(
+                                (item.offset.y - layout.viewportStartOffset).toFloat(),
+                                item.size.height.toFloat(),
+                                (layout.viewportEndOffset - layout.viewportStartOffset).toFloat(),
+                            )
+                        }
+                    }
+                    inputMode.requestInputMode(InputMode.Keyboard)
+                    gridFocus.focusAt(target)
+                } else if (target > 0) state.scrollToItem(target)
+                restored = true
+            }
         }
-        LaunchedEffect(gridFocus.cursor) { if (restored) lastFocused = gridFocus.cursor }
+        RecordPlatformCursor(gridFocus) { if (restored) lastFocused = it }
         // Where the SELECTION is, not where the scroll happens to sit. At the end of the list the
         // grid cannot scroll any further, so the top row still shows the previous letter while the
         // cursor is already on the last item - which is why jumping to Z fell back to V.
@@ -234,8 +281,8 @@ fun PlatformGrid(platforms: List<Platform>, base: String?, onOpen: (Platform) ->
                 else first + columns / 2
             }
         }
-        val current = remember(letters, anchor) {
-            letters.filter { it.offset != null && it.offset <= anchor }.maxByOrNull { it.offset!! }?.label
+        val current by remember(letters, columns) {
+            derivedStateOf { letters.letterAtAnchor(anchor)?.label }
         }
         val scope = rememberCoroutineScope()
         // One jump for the rail and for L1/R1 alike: the list is in memory, so nothing but the
@@ -257,17 +304,17 @@ fun PlatformGrid(platforms: List<Platform>, base: String?, onOpen: (Platform) ->
         }
         Row(Modifier.fillMaxSize()) {
             Box(Modifier.weight(1f)) {
-                CompositionLocalProvider(LocalBringIntoViewSpec provides GridBringIntoViewSpec) {
+                CompositionLocalProvider(LocalBringIntoViewSpec provides (pivot ?: GridBringIntoViewSpec)) {
                     LazyVerticalGrid(
                         columns = GridCells.Fixed(columns),
                         state = state,
-                        contentPadding = PaddingValues(layout.padding),
+                        contentPadding = PaddingValues(horizontal = layout.padding, vertical = inset),
                         horizontalArrangement = Arrangement.spacedBy(layout.gap),
                         verticalArrangement = Arrangement.spacedBy(layout.gap),
                         modifier = Modifier.fillMaxSize().focusGroup().gridDpadNavigation(gridFocus).rightStickScroll(state),
                     ) {
                         itemsIndexed(platforms, key = { _, it -> it.id }) { index, p ->
-                            PlatformCard(p, base, onClick = { onOpen(p) }, modifier = Modifier.gridFocusItem(index, gridFocus))
+                            PlatformCard(p, base, onClick = { lastFocused = index; onOpen(p) }, imageSide = imageSide, modifier = Modifier.gridFocusItem(index, gridFocus))
                         }
                     }
                 }
@@ -280,8 +327,12 @@ fun PlatformGrid(platforms: List<Platform>, base: String?, onOpen: (Platform) ->
 }
 
 @Composable
-fun PlatformCard(platform: Platform, base: String?, onClick: () -> Unit, modifier: Modifier = Modifier, compact: Boolean = false) {
+fun PlatformCard(platform: Platform, base: String?, onClick: () -> Unit, modifier: Modifier = Modifier, compact: Boolean = false, imageSide: androidx.compose.ui.unit.Dp? = null) {
     val colors = RommTheme.colors
+    if (RommTheme.isPopo) {
+        PopoPlatform(platform,onClick,modifier,compact,imageSide)
+        return
+    }
     val shape = MaterialTheme.shapes.large
     Column(
         modifier
@@ -368,9 +419,10 @@ private fun TwoPane(platforms: List<Platform>, base: String?, onOpenGame: (Int) 
                         .padding(horizontal = 10.dp, vertical = 8.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    PlatformIcon(p.iconUrl(base), size = 28.dp)
+                    if (RommTheme.isPopo) PopoMachine(p.slug, p.fsSlug, Modifier.size(36.dp))
+                    else PlatformIcon(p.iconUrl(base), size = 28.dp)
                     Spacer(Modifier.width(10.dp))
-                    Text(p.name, style = MaterialTheme.typography.bodyLarge, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+                    Text(p.name, style = if (RommTheme.isPopo) MaterialTheme.typography.titleSmall else MaterialTheme.typography.bodyLarge, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
                     Spacer(Modifier.width(6.dp))
                     StatusPill(p.romCount.toString(), colors.primaryDarken)
                 }
@@ -383,17 +435,32 @@ private fun TwoPane(platforms: List<Platform>, base: String?, onOpenGame: (Int) 
                 val vm = libraryViewModel(LibrarySource.ByPlatform(selected.id, selected.slug))
                 var showSort by remember { mutableStateOf(false) }
                 var searchOpen by rememberSaveable { mutableStateOf(false) }
+                val visit = if (RommTheme.isPopo) rememberPopoEncounter(selected.slug, visible = !searchOpen) else null
+                val folderDeck = remember { mutableStateOf(false) }
                 // Every platform keeps its own ViewModel for as long as Home lives, term included.
                 // Clicking another platform mid-search would otherwise leave this one silently
                 // filtered, with the field gone, the next time it is shown.
                 DisposableEffect(vm) { onDispose { vm.setSearchTerm("") } }
                 Column(Modifier.weight(1f).fillMaxHeight()) {
-                    Text(selected.name, style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp))
-                    // Pad-only here, like sort and view in this pane: Select opens it.
+                    // The filter already names the platform. Keep room for a full result above the keys.
+                    if (!RommTheme.layout.isShort || !searchOpen || !folderDeck.value) Row(
+                        Modifier.fillMaxWidth().padding(start = 12.dp, end = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            selected.name, modifier = Modifier.weight(1f), style = MaterialTheme.typography.titleMedium,
+                            maxLines = 1, overflow = TextOverflow.Ellipsis,
+                        )
+                        IconButton(onClick = { searchOpen = !searchOpen }, modifier = Modifier.gamepadFocusIcon()) {
+                            Icon(Icons.Rounded.Search, contentDescription = stringResource(R.string.hint_search))
+                        }
+                    }
+                    if (visit != null) PopoEncounter(visit)
                     LibraryContent(
                         vm = vm, modifier = Modifier.weight(1f), showPlatform = false, onOpenGame = onOpenGame, onOpenDownloads = onOpenDownloads,
                         showSort = showSort, onShowSort = { showSort = it }, handleDownloadsShortcut = false,
                         searchPlaceholder = stringResource(R.string.search_in_placeholder, selected.name), searchOpen = searchOpen, onSearchOpen = { searchOpen = it },
+                        folderDeckState = folderDeck,
                     )
                 }
             }

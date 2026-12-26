@@ -1,7 +1,5 @@
 package com.rommmobile.app.feature.library
 
-import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
@@ -12,22 +10,23 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.LazyGridState
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.GridView
 import androidx.compose.material.icons.rounded.SearchOff
 import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material.icons.rounded.ViewList
-import androidx.compose.material3.Icon
+import com.rommmobile.app.core.design.RommIcon as Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -39,51 +38,32 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.foundation.focusGroup
 import androidx.compose.ui.focus.focusRestorer
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.repeatOnLifecycle
 import androidx.paging.LoadState
+import androidx.paging.CombinedLoadStates
+import androidx.paging.ItemSnapshotList
 import androidx.paging.compose.LazyPagingItems
 import androidx.paging.compose.collectAsLazyPagingItems
 import androidx.paging.compose.itemKey
-import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.TextButton
-import androidx.compose.material.icons.rounded.DeleteOutline
-import androidx.compose.material.icons.rounded.Download
-import androidx.compose.ui.graphics.Color
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
-import com.rommmobile.app.core.design.PillShape
 import androidx.activity.compose.BackHandler
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.saveable.rememberSaveable
-import androidx.compose.foundation.text.KeyboardActions
-import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Search
-import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.ui.platform.LocalSoftwareKeyboardController
-import androidx.compose.ui.text.input.ImeAction
-import com.rommmobile.app.core.design.gamepadTextField
-import kotlinx.coroutines.Job
-import kotlinx.coroutines.launch
-import androidx.compose.foundation.interaction.MutableInteractionSource
-import androidx.compose.foundation.text.BasicTextField
-import androidx.compose.material3.LocalContentColor
-import androidx.compose.material3.OutlinedTextFieldDefaults
-import androidx.compose.ui.focus.onFocusChanged
-import androidx.compose.ui.graphics.SolidColor
-import androidx.compose.ui.platform.LocalFocusManager
-import androidx.compose.ui.text.input.VisualTransformation
-import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.input.InputMode
 import androidx.compose.ui.platform.LocalInputModeManager
-import com.rommmobile.app.core.input.ModalScope
+import androidx.compose.ui.text.style.TextOverflow
 import com.rommmobile.app.R
 import com.rommmobile.app.core.design.ErrorState
 import com.rommmobile.app.core.design.EmptyState
@@ -91,11 +71,13 @@ import com.rommmobile.app.core.design.OfflineBanner
 import com.rommmobile.app.core.design.PadBar
 import com.rommmobile.app.core.design.RommDialog
 import com.rommmobile.app.core.design.RommTheme
+import com.rommmobile.app.core.design.PopoEncounter
+import com.rommmobile.app.core.design.rememberPopoEncounter
 import com.rommmobile.app.core.design.RommTopBar
-import com.rommmobile.app.core.design.SettingRow
-import com.rommmobile.app.core.design.gamepadFocusRing
 import com.rommmobile.app.core.design.gamepadFocusIcon
 import com.rommmobile.app.core.input.GamepadAction
+import com.rommmobile.app.core.input.LocalGamepad
+import com.rommmobile.app.core.input.LogicalButton
 import androidx.compose.foundation.gestures.LocalBringIntoViewSpec
 import androidx.compose.runtime.CompositionLocalProvider
 import com.rommmobile.app.core.input.GridBringIntoViewSpec
@@ -109,14 +91,112 @@ import com.rommmobile.app.core.network.ApiException
 import com.rommmobile.app.data.prefs.ViewMode
 import com.rommmobile.app.data.repo.LibrarySource
 import com.rommmobile.app.data.repo.Rom
+import com.rommmobile.app.data.repo.UnexpectedEmptyPage
+import com.rommmobile.app.data.repo.isTransientLibraryError
 import com.rommmobile.app.feature.downloads.DownloadMiniBar
 import com.rommmobile.app.feature.downloads.FolderDialog
 import com.rommmobile.app.feature.downloads.RedownloadDialog
 import com.rommmobile.app.feature.main.key
+import com.rommmobile.app.feature.search.InlineDeck
+import com.rommmobile.app.feature.search.NetrunnerPane
+import com.rommmobile.app.feature.search.PopoNetrunner
+import com.rommmobile.app.feature.search.QueryLine
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.distinctUntilChanged
+
+internal fun retryLibraryOnReturn(
+    refresh: LoadState, prepend: LoadState, append: LoadState, populated: Boolean = false,
+): Boolean {
+    if (refresh is LoadState.Loading || (refresh is LoadState.Error && !populated)) return false
+    val errors = listOfNotNull(refresh as? LoadState.Error, prepend as? LoadState.Error, append as? LoadState.Error)
+    // Paging retries both directions at once. Do not retry an unrelated permanent error.
+    return errors.isNotEmpty() && errors.all { it.error.isTransientLibraryError() }
+}
+
+// A viewport hint alone cannot restart a failed Paging load. A fresh user action can,
+// but only when it needs the failed side and every failed load is safe to retry.
+internal fun failedLibrarySelection(
+    load: CombinedLoadStates, rows: ItemSnapshotList<*>, index: Int, allowBoundary: Boolean = false,
+): LoadState.Error? {
+    if (load.refresh is LoadState.Loading || rows.size == 0) return null
+    // A client-side filter suppresses placeholders. Stepping past the last loaded row
+    // can still reach a failed page, but cannot select a row until it exists.
+    if (index !in rows.indices) {
+        if (!allowBoundary || load.refresh is LoadState.Error) return null
+        if (index == -1 && rows.placeholdersBefore != 0) return null
+        if (index == rows.size && rows.placeholdersAfter != 0) return null
+        if (index != -1 && index != rows.size) return null
+    }
+    val edge = when {
+        index < rows.placeholdersBefore -> load.prepend
+        index >= rows.size - rows.placeholdersAfter -> load.append
+        else -> return null
+    }
+    val failure = load.refresh as? LoadState.Error ?: edge as? LoadState.Error ?: return null
+    for (state in listOf(load.refresh, load.prepend, load.append)) {
+        if (state !is LoadState.Error) continue
+        val error = state.error
+        if (!error.isTransientLibraryError() && (error as? ApiException)?.cause !is UnexpectedEmptyPage) return null
+    }
+    return failure
+}
+
+// Only an unloaded target still needs a handoff. A new move to a loaded game or
+// out of the list must cancel the previous one, even while the old request is running.
+internal inline fun recoveryFocus(index: Int, count: Int, loaded: (Int) -> Boolean): Int? =
+    index.takeIf { it in 0 until count && !loaded(it) }
+
+// A card keeps focus while the pad explores placeholders. Returning to the pinned
+// card does not fire another focus event, so Compose will not scroll it back.
+internal data class LibraryGridReturn(
+    val index: Int, val id: Int, val columns: Int, val first: Int, val offset: Int,
+) {
+    fun matches(target: Int, currentId: Int?, currentColumns: Int): Boolean =
+        target == index && currentId == id && currentColumns == columns
+
+    fun restore(grid: LazyGridState, target: Int, currentId: Int?, currentColumns: Int): Boolean {
+        if (!matches(target, currentId, currentColumns)) return false
+        grid.requestScrollToItem(first, offset)
+        return true
+    }
+}
+
+// Only a live pad move or letter jump owns the cursor. A saved selection, a
+// search and a return from details are allowed to move it to a new position.
+internal fun currentLibraryFocus(expected: Int?, pending: Int?, liveCursor: Int?): Boolean =
+    expected != null && pending == expected && (liveCursor == null || liveCursor == expected)
+
+private fun effectiveTerm(s: String) = s.trim().let { if (it.length >= 2) it else "" }
+
+// Only a different, applied global query invalidates both saved viewports.
+// The pager briefly has no term when restoring the same search after process death.
+internal fun newGlobalResults(global: Boolean, previous: String, applied: String): Boolean =
+    global && previous.isNotEmpty() && applied.isNotEmpty() && previous != applied
+
+// After process death the saved folder field can be restored a frame before the ViewModel.
+internal fun libraryFocusReady(requested: String, applied: String, folderField: String?, refresh: LoadState): Boolean =
+    refresh is LoadState.NotLoading && effectiveTerm(requested) == applied &&
+        (folderField == null || effectiveTerm(folderField) == applied)
+
+internal data class LibraryFocusTarget(val index: Int, val loaded: Boolean)
+
+internal inline fun libraryFocusTarget(index: Int?, count: Int, loaded: (Int) -> Boolean): LibraryFocusTarget? {
+    if (index == null || count == 0) return null
+    val target = index.coerceIn(0, count - 1)
+    return LibraryFocusTarget(target, loaded(target))
+}
+
+// Keep a visible selection. After a touch scroll the cursor can still be pinned off-screen,
+// in which case return to the first game the user was actually looking at.
+internal inline fun librarySearchAnchor(
+    open: Boolean, wasOpen: Boolean, focused: Int, visibleIndices: () -> List<Int>,
+): Int? {
+    if (!open || wasOpen) return null
+    val visible = visibleIndices()
+    return if (focused in visible) focused else visible.firstOrNull() ?: focused
+}
 
 @Composable
 fun libraryViewModel(source: LibrarySource, onlyPresent: Boolean = false): LibraryViewModel =
@@ -142,15 +222,20 @@ fun LibraryScreen(
     // Search scoped to this folder. Open/closed lives here so the top bar icon and the pad's
     // Select drive the same field; the text itself belongs to the content below.
     var searchOpen by rememberSaveable { mutableStateOf(false) }
+    val folderDeck = remember { mutableStateOf(false) }
+    val typingShort = RommTheme.layout.isShort && searchOpen && folderDeck.value
     val meta by vm.meta.collectAsStateWithLifecycle()
     // On the Installed shelf the server total read "1043 giochi" above a hundred cards: the
     // number shown there is the one on the shelf card, what is actually on this device.
     val presence by vm.presence.collectAsStateWithLifecycle()
     val shownTotal = if (onlyPresent && source is LibrarySource.ByPlatform) presence[source.platformSlug]?.size else meta.total
-    val subtitle = shownTotal?.let { stringResource(R.string.n_games, it) }
+    val visit = if (RommTheme.isPopo && source is LibrarySource.ByPlatform) {
+        rememberPopoEncounter(source.platformSlug, visible = !searchOpen)
+    } else null
+    val subtitle = shownTotal?.let { pluralStringResource(R.plurals.n_games, it, it) }
 
     Column(Modifier.fillMaxSize()) {
-        RommTopBar(title = title, subtitle = subtitle, onBack = onBack) {
+        if (!typingShort) RommTopBar(title = title, subtitle = subtitle, onBack = onBack) {
             // Not on the Installed shelf: its list is the server's pages sieved through the local
             // index, and a term that leaves the first pages empty would stall Paging with a false
             // "nothing found". That shelf is short by nature; the folders are where search earns
@@ -167,6 +252,7 @@ fun LibraryScreen(
                 Icon(Icons.Rounded.Tune, contentDescription = stringResource(R.string.sort_title))
             }
         }
+        if (visit != null) PopoEncounter(visit)
         LibraryContent(
             vm = vm,
             modifier = Modifier.weight(1f).fillMaxWidth(),
@@ -178,10 +264,11 @@ fun LibraryScreen(
             onLeaveAfterDelete = onBack,
             searchPlaceholder = if (onlyPresent) null else stringResource(R.string.search_in_placeholder, title),
             searchOpen = searchOpen,
+            folderDeckState = folderDeck,
             onSearchOpen = { searchOpen = it },
         )
-        // The queue bar must follow the user everywhere downloads can be started.
-        DownloadMiniBar(onClick = onOpenDownloads)
+        // Leave the short viewport to the keyboard until the user finishes editing.
+        if (!typingShort) DownloadMiniBar(onClick = onOpenDownloads)
     }
 }
 
@@ -210,6 +297,8 @@ fun LibraryContent(
     searchPlaceholder: String? = null,
     searchOpen: Boolean = false,
     onSearchOpen: (Boolean) -> Unit = {},
+    searchDeckOpen: Boolean = false,
+    folderDeckState: MutableState<Boolean> = remember { mutableStateOf(false) },
 ) {
     val layout = RommTheme.layout
     val context = LocalContext.current
@@ -220,49 +309,38 @@ fun LibraryContent(
     val pending by vm.enqueue.pending.collectAsStateWithLifecycle()
     val redownload by vm.enqueue.confirmRedownload.collectAsStateWithLifecycle()
     val items: LazyPagingItems<Rom> = vm.items.collectAsLazyPagingItems()
+    // A cached pager retains a failed edge or letter jump when returning from another screen.
+    // Take a single snapshot per resume. Watching every error would retry forever offline.
+    val owner = LocalLifecycleOwner.current
+    LaunchedEffect(items, owner) {
+        owner.lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+            val load = snapshotFlow { items.loadState }.first { it.refresh !is LoadState.Loading }
+            if (retryLibraryOnReturn(load.refresh, load.prepend, load.append, items.itemCount > 0)) items.retry()
+        }
+    }
     val hasGamepad by rememberHasGamepad()
     val searchable = searchPlaceholder != null
+    val globalSearch = vm.source == LibrarySource.Search
+    // Keep the filter, not an open keyboard, across navigation and activity recreation.
+    var folderDeck by folderDeckState
+    val typing = searchDeckOpen || (searchable && searchOpen && folderDeck)
     // The term outlives this composition in the ViewModel (a game opened from the results and
     // closed again finds the same list); the field text is only its editable mirror.
     var text by rememberSaveable { mutableStateOf(state.searchTerm) }
     // What the pager shows versus what the field says. The ViewModel sets appliedTerm only once
     // a query's first page has landed, so "typed == applied" means the list on screen is the one
     // the user asked for, and anything that wants to move the cursor can trust its indices.
-    fun effective(s: String) = s.trim().let { if (it.length >= 2) it else "" }
     val appliedTerm = state.appliedTerm
     val resultsShown = searchable && appliedTerm.isNotEmpty()
     val fieldFr = remember { FocusRequester() }
-    val keyboard = LocalSoftwareKeyboardController.current
-    val focusManager = LocalFocusManager.current
-    val scope = rememberCoroutineScope()
-    var fieldFocused by remember { mutableStateOf(false) }
-    // The pad reaches the field through Select only. Left reachable by directional search, Up
-    // from the first row of results (or Down from the top bar with no results) climbed into it
-    // and threw the keyboard back up. Touch is exempt: a tap on the field must still work.
-    var fieldWanted by remember { mutableStateOf(false) }
-    val touchMode = LocalInputModeManager.current.inputMode == InputMode.Touch
+    val inputMode = LocalInputModeManager.current
     // The card the pad was on before the search opened; closing the search returns to it.
     var preSearchFocus by rememberSaveable { mutableIntStateOf(0) }
     // The pad's next stop in the list, owed until the list it refers to is on screen and the row
     // exists. Null when nothing is owed.
-    var pendingFocus by remember { mutableStateOf<Int?>(null) }
-    var focusJob by remember { mutableStateOf<Job?>(null) }
-    // A single request can fail while the field is still being placed; a few spaced ones cannot.
-    // Stops at the first success, or a late retry dragged focus back after the user had moved on.
-    fun focusField() {
-        fieldWanted = true
-        pendingFocus = null
-        focusJob?.cancel()
-        focusJob = scope.launch {
-            repeat(6) {
-                runCatching { fieldFr.requestFocus() }
-                // Focus alone is meant to raise the keyboard; asking explicitly covers the
-                // devices where it does not, and is a no-op where it already did.
-                if (fieldFocused) { keyboard?.show(); return@launch }
-                delay(40)
-            }
-        }
-    }
+    var pendingFocus by rememberSaveable { mutableStateOf<Int?>(null) }
+    var initialFocusDone by remember { mutableStateOf(pendingFocus != null) }
+    fun editFolder(value: String) { text = value; vm.setSearchTerm(value) }
 
     val gridState = rememberLazyGridState()
     val listState = rememberLazyListState()
@@ -272,7 +350,8 @@ fun LibraryContent(
     // screen, which it answers by refreshing around it - the viewport turns to placeholders, asks
     // back, and the two ends refetch each other until the screen is left. So cells peek, and only
     // the first and last visible index ask; prefetch distance does the rest.
-    val gridMode = state.viewMode == ViewMode.GRID
+    // Keep the user's view preference. During entry, show titles in the space above the keys.
+    val gridMode = state.viewMode == ViewMode.GRID && !typing
     // A letter jump scrolls at once but is not reported to Paging until jumps stop coming for a
     // moment, or the finger lifts. Each report is a refresh: a new generation, a fresh query on
     // the server around the new anchor. A scrub along the rail is a jump per letter crossed; when
@@ -281,7 +360,36 @@ fun LibraryContent(
     // pressed in a burst are the same scrub with buttons.
     var holdHints by remember { mutableStateOf(false) }
     var jumpSerial by remember { mutableIntStateOf(0) }
-    LaunchedEffect(jumpSerial) { if (holdHints) { delay(220); holdHints = false } }
+    val pad = LocalGamepad.current
+    fun failedAt(index: Int, allowBoundary: Boolean = false): LoadState.Error? {
+        val load = items.loadState
+        if (load.refresh !is LoadState.Error && load.prepend !is LoadState.Error && load.append !is LoadState.Error) return null
+        if (owner.lifecycle.currentState != Lifecycle.State.RESUMED || pad.modalDepth != 0) return null
+        if (typing || state.offline || effectiveTerm(state.searchTerm) != appliedTerm) return null
+        return failedLibrarySelection(load, items.itemSnapshotList, index, allowBoundary)
+    }
+    // Never use a previous gesture to retry a failure that happened after it. Scrubbing
+    // the rail or holding L1/R1 commits only the final destination on release.
+    var failedJump by remember { mutableStateOf<Pair<Int, LoadState.Error>?>(null) }
+    var recoveringFocus by remember { mutableStateOf(false) }
+    var queuedJump by remember { mutableStateOf<Int?>(null) }
+    LaunchedEffect(jumpSerial, holdHints) {
+        if (holdHints) {
+            delay(220)
+            holdHints = false
+        } else {
+            val request = failedJump ?: return@LaunchedEffect
+            // The first shoulder repeat comes later than the normal 220 ms hint window.
+            // Wait only on the failed path so holding a button cannot retry twice.
+            pad.held.first { keys ->
+                keys.none { code -> pad.logicalFor(code).let { it == LogicalButton.L1 || it == LogicalButton.R1 } }
+            }
+            if (request !== failedJump) return@LaunchedEffect
+            val (index, error) = request
+            failedJump = null
+            if (failedAt(index) === error) items.retry()
+        }
+    }
     LaunchedEffect(items, gridMode) {
         snapshotFlow {
             val info = if (gridMode) gridState.layoutInfo.visibleItemsInfo.let { it.firstOrNull()?.index to it.lastOrNull()?.index }
@@ -303,12 +411,27 @@ fun LibraryContent(
         }
     }
     val gridFocus = rememberGridFocusCoordinator(gridState)
-    val isGrid = state.viewMode == ViewMode.GRID
+    val isGrid = gridMode
+    fun failedTouchEdge(append: Boolean, visible: Boolean): LoadState.Error? {
+        val rows = items.itemSnapshotList
+        val missing = if (append) rows.placeholdersAfter else rows.placeholdersBefore
+        val index = if (append) rows.size - missing else missing - 1
+        val failed = failedAt(index, allowBoundary = true) ?: return null
+        if (!visible) return failed
+        val edge = if (isGrid) gridState.layoutInfo.visibleItemsInfo.let {
+            (if (append) it.lastOrNull() else it.firstOrNull())?.index
+        } else listState.layoutInfo.visibleItemsInfo.let {
+            (if (append) it.lastOrNull() else it.firstOrNull())?.index
+        }
+        val canScroll = if (isGrid) {
+            if (append) gridState.canScrollForward else gridState.canScrollBackward
+        } else {
+            if (append) listState.canScrollForward else listState.canScrollBackward
+        }
+        return failed.takeIf { touchesFailedEdge(append, rows.size, missing, edge, canScroll) }
+    }
     val installed = state.presenceFilter == PresenceFilter.PRESENT
     val letters = remember(meta) { vm.letters(meta) }
-    // Keyed on isGrid: without a key the lambda would capture the view mode of the first
-    // composition and keep reading the other list's scroll position after a Y toggle.
-    val firstVisible by remember(isGrid) { derivedStateOf { if (isGrid) gridState.firstVisibleItemIndex else listState.firstVisibleItemIndex } }
     var gridColumns by remember { mutableIntStateOf(1) }
     // Where the SELECTION is when it is on screen, otherwise the middle of the first visible row.
     // Two reasons: with several columns the top row is usually shared between two letters, and at
@@ -325,20 +448,26 @@ fun LibraryContent(
             }
         }
     }
-    val currentLetter = remember(letters, anchorIndex) { vm.currentLetter(letters, anchorIndex)?.label }
-    // No alphabet over results: the rail indexes the whole folder, not a result set. Keyed on the
-    // applied term, so the grid reflows once when results land and once when they go, never per
-    // keystroke, and stays put while the field is merely open.
-    val railVisible = state.railAvailable && letters.any { it.offset != null } && items.itemCount > 0 && !resultsShown
+    // Only the letter is drawn. L1/R1 still read the exact anchor at the time of the press.
+    val currentLetter by remember(letters, isGrid, gridColumns) {
+        derivedStateOf { letters.letterAtAnchor(anchorIndex)?.label }
+    }
+    // The alphabet indexes the whole folder. Hide it during input and over search results.
+    val railVisible = !typing && !globalSearch && state.railAvailable && letters.any { it.offset != null } && items.itemCount > 0 && !resultsShown
 
-    var focusedRom by remember { mutableStateOf<Rom?>(null) }
     // Survives leaving for a game and coming back, so B lands on the game you opened rather than
     // on the first card of the page.
     var lastFocused by rememberSaveable { mutableIntStateOf(0) }
+    var gridReturn by remember { mutableStateOf<LibraryGridReturn?>(null) }
+    fun returnPoint(): LibraryGridReturn? {
+        if (!isGrid || !gridFocus.cursorValid || gridFocus.cursor != lastFocused) return null
+        val index = lastFocused
+        if (index !in 0 until items.itemCount) return null
+        val id = items.peek(index)?.id ?: return null
+        if (gridState.layoutInfo.visibleItemsInfo.none { it.index == index }) return null
+        return LibraryGridReturn(index, id, gridColumns, gridState.firstVisibleItemIndex, gridState.firstVisibleItemScrollOffset)
+    }
 
-    // Falling back to the top visible item keeps the shortcuts alive when focus sits on the top bar
-    // rather than on a card.
-    fun target(): Rom? = focusedRom ?: items.itemSnapshotList.getOrNull(firstVisible)
     // Bulk uninstall lives only on the Installed shelf: everywhere else there is nothing to remove.
     var selecting by remember { mutableStateOf(false) }
     val picked = remember { mutableStateMapOf<Int, Rom>() }
@@ -346,7 +475,7 @@ fun LibraryContent(
     fun leaveSelection() { selecting = false; picked.clear() }
     // The two never contend today (search is off on the Installed shelf, the only place a
     // selection exists); the order still says which mode is the inner one should that change.
-    BackHandler(enabled = searchOpen) { onSearchOpen(false) }
+    BackHandler(enabled = searchOpen && !typing) { onSearchOpen(false) }
     BackHandler(enabled = selecting) { leaveSelection() }
     var pendingFocusIndex by remember { mutableIntStateOf(-1) }
     var jumpLabel by remember { mutableStateOf<String?>(null) }
@@ -355,22 +484,33 @@ fun LibraryContent(
     // Letter jumps: scroll, then hand focus to the first item of that letter.
     LaunchedEffect(vm, isGrid) {
         vm.jumps.collect { offset ->
+            if (queuedJump != offset) return@collect
+            val serial = jumpSerial
             // A fresh generation has no items for a moment; a jump landing then would clamp to 0.
             if (items.itemCount == 0) withTimeoutOrNull(3_000) { snapshotFlow { items.itemCount }.first { it > 0 } }
-            if (items.itemCount == 0) return@collect
+            if (items.itemCount == 0 || queuedJump != offset || jumpSerial != serial) return@collect
             val target = offset.coerceIn(0, items.itemCount - 1)
+            if (isGrid) gridState.scrollToItem(target) else listState.scrollToItem(target)
+            if (queuedJump != offset || jumpSerial != serial) return@collect
+            queuedJump = null
+            if (hasGamepad) lastFocused = target
+            // A long jump can land on a placeholder. The normal five layout frames
+            // expire before the end of a held R1 and before Paging even starts the
+            // request. Track the cursor now and focus the real card after loading.
+            val unloaded = target >= items.itemCount || items.peek(target) == null
+            pendingFocus = if (hasGamepad && unloaded) target else null
+            recoveringFocus = pendingFocus != null
+            if (!recoveringFocus) gridReturn = null
+            if (hasGamepad && !unloaded) inputMode.requestInputMode(InputMode.Keyboard)
             if (isGrid) {
-                gridState.scrollToItem(target)
-                // pendingFocusIndex is only read by the list branch, so the grid needs its own
-                // path or the pad cursor stays where it was and X downloads the wrong game.
-                if (hasGamepad) gridFocus.focusAt(target) else gridFocus.moveCursor(target)
+                gridFocus.itemCount = items.itemCount
+                if (hasGamepad && !unloaded) gridFocus.focusAt(target) else gridFocus.moveCursor(target)
             } else {
-                listState.scrollToItem(target)
-                pendingFocusIndex = target
+                pendingFocusIndex = if (pendingFocus == null) target else -1
             }
             // Hand Paging the anchor right away, whatever the viewport already reported - unless
             // more jumps are on their way, in which case the hint effect reports on release.
-            if (!holdHints) items[target]
+            if (!holdHints && target < items.itemCount) items[target]
             jumpLabel = vm.currentLetter(letters, target)?.label
         }
     }
@@ -378,84 +518,174 @@ fun LibraryContent(
     // Every jump goes through here: the hold starts (or restarts) before the jump is emitted.
     fun jump(entry: LetterEntry) {
         if (entry.offset == null) return
+        queuedJump = entry.offset
+        failedJump = failedAt(entry.offset)?.let { entry.offset to it }
+        gridReturn = if (hasGamepad && entry.offset in 0 until items.itemCount && items.peek(entry.offset) == null) {
+            gridReturn ?: returnPoint()
+        } else null
+        recoveringFocus = false
+        if (hasGamepad) initialFocusDone = true
+        pendingFocus = null
+        pendingFocusIndex = -1
         holdHints = true
         jumpSerial++
         vm.jumpTo(entry)
     }
 
-    // Give the first card focus once the first page is in (gamepad users only). requestFocus can
-    // legitimately fail while the list is still being laid out, so keep trying for a moment:
-    // without focus the X shortcut has nothing to download and the screen feels dead.
-    var initialFocusDone by remember { mutableStateOf(false) }
-    LaunchedEffect(items.itemCount, hasGamepad, isGrid) {
-        if (initialFocusDone || !hasGamepad || items.itemCount == 0) return@LaunchedEffect
-        initialFocusDone = true
-        delay(80)
-        val target = lastFocused.coerceIn(0, items.itemCount - 1)
-        // The grid has its own coordinator, which retries across frames; the list goes through
-        // pendingFocusIndex, which only the LazyColumn branch consumes. Sending the grid down the
-        // list path left it with nothing focused at all.
-        if (isGrid) {
-            gridFocus.focusAt(target)
-        } else {
-            listState.scrollToItem(target)
-            pendingFocusIndex = target
+    fun cancelRecoveryFocus() {
+        queuedJump = null
+        failedJump = null
+        gridReturn = null
+        if (!recoveringFocus) return
+        recoveringFocus = false
+        pendingFocus = null
+        pendingFocusIndex = -1
+    }
+
+    fun onGameFocused(index: Int) {
+        // After a touch the first key can enter the grid from outside, bypassing
+        // its key preview. Keep that real selection over any pending letter.
+        if (recoveringFocus && index != pendingFocus && owner.lifecycle.currentState == Lifecycle.State.RESUMED) {
+            cancelRecoveryFocus()
         }
+        lastFocused = index
+    }
+
+    fun horizontalMove() {
+        val origin = gridReturn
+        if (recoveringFocus && isGrid && origin != null && origin.index in 0 until items.itemCount &&
+            origin.matches(origin.index, items.peek(origin.index)?.id, gridColumns)) {
+            // Let Compose choose the adjacent card or leave at the edge. If it finds
+            // neither, the next vertical move must start from the still-focused card.
+            gridFocus.moveCursor(origin.index)
+            lastFocused = origin.index
+        }
+        cancelRecoveryFocus()
+    }
+
+    fun retryPadMove(down: Boolean, repeated: Boolean) {
+        val waitingForRelease = failedJump != null
+        queuedJump = null
+        failedJump = null
+        val index = if (isGrid) gridFocus.verticalTarget(down) ?: (if (down) items.itemCount else -1)
+            else lastFocused + if (down) 1 else -1
+        val retry = !repeated && !waitingForRelease && failedAt(index, allowBoundary = true) != null
+        val next = if (!hasGamepad || typing || state.offline || effectiveTerm(state.searchTerm) != appliedTerm) null
+            else recoveryFocus(index, items.itemCount) { items.peek(it) != null }
+        if (!retry && !recoveringFocus && (!isGrid || next == null)) return
+        if (isGrid && next != null && !recoveringFocus) gridReturn = returnPoint()
+        if (next == null) {
+            val origin = gridReturn
+            if (origin != null && isGrid && index in 0 until items.itemCount &&
+                origin.restore(gridState, index, items.peek(index)?.id, gridColumns)) {
+                lastFocused = index
+            }
+            gridReturn = null
+        }
+        pendingFocusIndex = -1
+        pendingFocus = next
+        recoveringFocus = pendingFocus != null
+        if (retry) items.retry()
+    }
+
+    val refresh = items.loadState.refresh
+    val focusReady = libraryFocusReady(
+        state.searchTerm, appliedTerm, if (searchable) (if (searchOpen) text else "") else null, refresh,
+    ) && (!globalSearch || appliedTerm.isNotEmpty())
+    // A saved index may still be a placeholder when the first page arrives. Use the same
+    // deferred handoff as a letter jump, never spend the grid's five layout frames on a skeleton.
+    LaunchedEffect(items.itemCount, hasGamepad, isGrid, typing, focusReady) {
+        if (typing || initialFocusDone || !hasGamepad || !focusReady || items.itemCount == 0) return@LaunchedEffect
+        delay(80)
+        if (initialFocusDone || pendingFocus != null) return@LaunchedEffect
+        initialFocusDone = true
+        pendingFocus = lastFocused
     }
 
     // Where the list goes next: the pad's cursor, or just the scroll position for fingers. Applied
     // at once when the typed term is already the one the pager shows; otherwise it waits for that
     // pager's first page, and then for the row itself, which deep in a long folder may still be a
     // placeholder. Never while the field has focus.
-    fun requestListFocus(index: Int) { pendingFocus = index }
-    val refresh = items.loadState.refresh
-    LaunchedEffect(pendingFocus, items.loadState, items.itemCount, appliedTerm, state.searchTerm, fieldFocused) {
-        val target = pendingFocus ?: return@LaunchedEffect
-        if (fieldFocused) return@LaunchedEffect
-        if (effective(state.searchTerm) != appliedTerm) return@LaunchedEffect
-        if (refresh !is LoadState.NotLoading) return@LaunchedEffect
-        if (items.itemCount == 0) { pendingFocus = null; return@LaunchedEffect }
-        val idx = target.coerceIn(0, items.itemCount - 1)
-        if (items.peek(idx) == null) {
-            // Bring the placeholder into view so Paging fetches its page; the load state change
-            // runs this again with the row in place.
+    fun requestListFocus(index: Int) { cancelRecoveryFocus(); pendingFocus = index }
+    var wasTyping by remember { mutableStateOf(typing) }
+    LaunchedEffect(typing) {
+        if (typing) {
+            initialFocusDone = true
+            cancelRecoveryFocus()
+            pendingFocus = null
+            pendingFocusIndex = -1
+        } else if (wasTyping) {
+            requestListFocus(if (searchable && (!searchOpen || effectiveTerm(text).isEmpty())) preSearchFocus else 0)
+        }
+        wasTyping = typing
+    }
+    // Observe the actual slot too. Loading and NotLoading may arrive in the same frame,
+    // leaving both the load state and the size unchanged while the slot becomes a real game.
+    val expectedFocus = pendingFocus
+    val target = if (typing || !focusReady) null
+        else libraryFocusTarget(expectedFocus, items.itemCount) { items.peek(it) != null }
+    LaunchedEffect(expectedFocus, target, focusReady, typing, isGrid) {
+        if (expectedFocus == null || typing || !focusReady) return@LaunchedEffect
+        if (recoveringFocus && owner.lifecycle.currentState != Lifecycle.State.RESUMED) {
+            owner.lifecycle.currentStateFlow.first { it == Lifecycle.State.RESUMED }
+        }
+        val liveCursor = if (recoveringFocus && isGrid && gridFocus.cursorValid) gridFocus.cursor else null
+        if (!currentLibraryFocus(expectedFocus, pendingFocus, liveCursor)) {
+            if (expectedFocus == pendingFocus) cancelRecoveryFocus()
+            return@LaunchedEffect
+        }
+        if (target == null) {
+            gridReturn = null
+            recoveringFocus = false
+            pendingFocus = null
+            if (searchOpen && searchable && hasGamepad) {
+                inputMode.requestInputMode(InputMode.Keyboard)
+                fieldFr.requestFocus()
+            }
+            return@LaunchedEffect
+        }
+        val idx = target.index
+        if (!target.loaded) {
+            // Bring the placeholder into view so Paging fetches its page.
             if (isGrid) gridState.scrollToItem(idx) else listState.scrollToItem(idx)
             return@LaunchedEffect
         }
-        pendingFocus = null
+        gridReturn = null
         lastFocused = idx
+        if (hasGamepad) inputMode.requestInputMode(InputMode.Keyboard)
         if (isGrid) {
             // The coordinator learns the new count from an effect inside the grid, which runs
             // after this one; left stale at the result count it would clamp the index to 0.
             gridFocus.itemCount = items.itemCount
-            if (hasGamepad) gridFocus.focusAt(idx) else gridState.scrollToItem(idx)
+            if (hasGamepad) gridFocus.focusAt(idx, keepColumn = recoveringFocus) else gridState.scrollToItem(idx)
         } else {
             listState.scrollToItem(idx)
             if (hasGamepad) pendingFocusIndex = idx
         }
+        recoveringFocus = false
+        pendingFocus = null
     }
-    // The keyboard was put away on purpose (B, or the keyboard's own search key): the pad lands
-    // on the first result, or back where it was when nothing was typed. Up or Down out of the
-    // field move focus themselves and never come through here.
-    fun handOff() { requestListFocus(if (effective(vm.state.value.searchTerm).isEmpty()) preSearchFocus else 0) }
-
-    // Opening focuses the field (and with it the keyboard); closing wipes the term so the folder
+    // Opening shows the keyboard, closing wipes the term so the folder
     // is whole again, and sends the cursor back to the card it left. Compared against the value
     // seen at first composition so a restored "open" (rotation, process death, back from a game)
     // does not throw the keyboard up on its own.
     var wasOpen by remember { mutableStateOf(searchOpen) }
+    // Capture the old viewport during composition. By the time the effect runs the search
+    // field may have changed the grid's column count and hidden the selected card.
+    val openingAnchor = remember(searchOpen) {
+        librarySearchAnchor(searchOpen, wasOpen, lastFocused) {
+            if (isGrid) gridState.layoutInfo.visibleItemsInfo.map { it.index }
+            else listState.layoutInfo.visibleItemsInfo.map { it.index }
+        }
+    }
     LaunchedEffect(searchOpen) {
         if (!searchable) return@LaunchedEffect
         if (searchOpen && !wasOpen) {
-            // The card under the cursor when it is on screen; otherwise the top of the viewport,
-            // because a finger (or a letter jump made by touch) moved the list without moving
-            // the cursor, and closing must come back to what was being looked at.
-            val visible = if (isGrid) gridState.layoutInfo.visibleItemsInfo.map { it.index } else listState.layoutInfo.visibleItemsInfo.map { it.index }
-            preSearchFocus = if (lastFocused in visible) lastFocused else (visible.firstOrNull() ?: lastFocused)
-            focusField()
+            if (openingAnchor != null) preSearchFocus = openingAnchor
+            folderDeck = true
         } else if (!searchOpen && wasOpen) {
-            if (text.isNotEmpty()) { text = ""; vm.setSearchTerm("") }
-            keyboard?.hide()
+            if (text.isNotEmpty()) editFolder("")
+            folderDeck = false
             requestListFocus(preSearchFocus)
         }
         wasOpen = searchOpen
@@ -468,15 +698,28 @@ fun LibraryContent(
         if (searchOpen) { if (text != state.searchTerm) vm.setSearchTerm(text) }
         else if (state.searchTerm.isNotEmpty()) { text = ""; vm.setSearchTerm("") }
     }
-    // Every result set opens at its top. Keyed on the applied term: once per page that lands,
-    // never per keystroke, and no viewport hint is sent to a pager on its way out.
+    // A changed result set starts at the top. Ignore the transient empty term while a saved
+    // query is being restored after process death or navigation back to the two-pane library.
+    var previousQuery by rememberSaveable { mutableStateOf(appliedTerm) }
     LaunchedEffect(appliedTerm) {
-        if (resultsShown && pendingFocus == null) { if (isGrid) gridState.scrollToItem(0) else listState.scrollToItem(0) }
+        if (previousQuery != appliedTerm && (typing || appliedTerm.isNotEmpty())) {
+            val resetBoth = newGlobalResults(globalSearch, previousQuery, appliedTerm)
+            previousQuery = appliedTerm
+            if (appliedTerm.isNotEmpty()) lastFocused = 0
+            if (resetBoth) {
+                cancelRecoveryFocus()
+                pendingFocusIndex = -1
+                if (pendingFocus != null) pendingFocus = 0
+                // The deck temporarily uses a list. A later view switch must not
+                // resurrect an offset that belonged to a different result set.
+                gridState.requestScrollToItem(0)
+                listState.requestScrollToItem(0)
+            } else if (typing) listState.scrollToItem(0)
+            else if (resultsShown && pendingFocus == null) {
+                if (isGrid) gridState.scrollToItem(0) else listState.scrollToItem(0)
+            }
+        }
     }
-
-    // While the field has the keys, no shortcut may fire anywhere: the keyboard does not eat face
-    // or shoulder buttons, so Y, Start, L1/R1 would still reach their screens behind it.
-    if (fieldFocused) ModalScope()
 
     // First page failed for connectivity reasons: fall back to the local cache when possible.
     LaunchedEffect(refresh) {
@@ -484,137 +727,220 @@ fun LibraryContent(
         if (err.kind == ApiErrorKind.OFFLINE || err.kind == ApiErrorKind.TIMEOUT) vm.tryOffline()
     }
 
+    var stroke by remember(typing) { mutableIntStateOf(0) }
     Column(modifier) {
         // The library's own offline mode swaps the pager to the Room cache, so it needs a way out
         // even more than the Platforms banner does.
         OfflineBanner(visible = state.offline, onRetry = { vm.retryOnline(); items.refresh() })
-        if (searchable && searchOpen) {
-            FolderSearchField(
-                value = text,
-                onValueChange = { text = it; vm.setSearchTerm(it) },
-                placeholder = searchPlaceholder!!,
-                // The keyboard's own search key: put it away, let go of the field, and hand the
-                // pad the results exactly as B does.
-                onSearch = { keyboard?.hide(); focusManager.clearFocus(); handOff() },
-                modifier = Modifier.fillMaxWidth().padding(horizontal = layout.padding, vertical = 4.dp)
-                    .focusRequester(fieldFr)
-                    .focusProperties { canFocus = fieldWanted || touchMode }
-                    .onFocusChanged { f ->
-                        if (f.isFocused) fieldFocused = true
-                        else if (fieldFocused) { fieldFocused = false; fieldWanted = false }
-                    }
-                    .gamepadTextField(MaterialTheme.shapes.medium, onDismissed = { handOff() }),
-            )
-        }
-        Box(Modifier.weight(1f).fillMaxWidth()) {
-            when {
-                refresh is LoadState.Error && items.itemCount == 0 -> {
-                    val err = ApiException.from(refresh.error)
-                    ErrorState(message = err.userMessage(context), onRetry = { vm.retryOnline(); items.retry() })
-                }
-                refresh is LoadState.NotLoading && items.itemCount == 0 -> {
-                    EmptyState(
-                        icon = Icons.Rounded.SearchOff,
-                        title = if (resultsShown) stringResource(R.string.search_no_results, appliedTerm) else emptyMessage ?: stringResource(R.string.library_empty),
-                        // Offline the search only sees the pages ever cached: say so rather than
-                        // claim the game does not exist.
-                        subtitle = if (resultsShown && state.offline) stringResource(R.string.search_no_results_offline) else null,
+        NetrunnerPane(searchable && searchOpen && typing, stroke, minimum = 70.dp) { aside ->
+            if (searchable && searchOpen) {
+                Row(
+                    Modifier.fillMaxWidth().padding(horizontal = layout.padding, vertical = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    QueryLine(
+                        text = text, open = typing, focus = fieldFr, small = layout.isShort,
+                        openField = { folderDeck = true },
+                        clear = {
+                            editFolder("")
+                            if (!typing) requestListFocus(preSearchFocus)
+                        },
+                        caption = searchPlaceholder,
+                        modifier = Modifier.weight(1f),
                     )
-                }
-                else -> Row(Modifier.fillMaxSize()) {
-                    BoxWithConstraints(Modifier.weight(1f).fillMaxSize()) {
-                        val columns = remember(maxWidth, layout) {
-                            (maxWidth / layout.coverMinCell).toInt().coerceIn(2, layout.maxColumns)
-                        }
-                        // Cells wider than a thumbnail get the full-resolution cover.
-                        val largeCovers = remember(maxWidth, columns) { maxWidth / columns >= 110.dp }
-                        LaunchedEffect(columns, items.itemCount) {
-                            gridColumns = columns
-                            gridFocus.columns = columns
-                            gridFocus.itemCount = items.itemCount
-                        }
-                        if (isGrid) {
-                            CompositionLocalProvider(LocalBringIntoViewSpec provides GridBringIntoViewSpec) {
-                            LazyVerticalGrid(
-                                columns = GridCells.Fixed(columns),
-                                state = gridState,
-                                contentPadding = PaddingValues(layout.padding),
-                                horizontalArrangement = Arrangement.spacedBy(layout.gap),
-                                verticalArrangement = Arrangement.spacedBy(layout.gap),
-                                modifier = Modifier.fillMaxSize().focusRequester(containerFr).focusGroup()
-                                    .gridDpadNavigation(gridFocus).rightStickScroll(gridState),
-                            ) {
-                                items(count = items.itemCount, key = items.itemKey { it.id }, contentType = { "rom" }) { index ->
-                                    val rom = items.peek(index)
-                                    if (rom == null) {
-                                        GameCardSkeleton()
-                                    } else {
-                                        GameCard(
-                                            rom = rom,
-                                            status = statusOf(rom, presence, progress),
-                                            showPlatform = showPlatform,
-                                            platformIconUrl = if (showPlatform) vm.platformIconUrl(rom.platformSlug) else null,
-                                            modifier = Modifier.gridFocusItem(index, gridFocus),
-                                            largeCover = largeCovers,
-                                            onFocused = { focusedRom = it; lastFocused = index },
-                                            selecting = selecting,
-                                            selected = picked.containsKey(rom.id),
-                                            onClick = {
-                                                if (selecting) {
-                                                    if (picked.remove(rom.id) == null) picked[rom.id] = rom
-                                                } else onOpenGame(rom.id)
-                                            },
-                                            onLongClick = { if (installed) selecting = true },
-                                        )
-                                    }
-                                }
-                            }
-                            }
-                        } else {
-                            LazyColumn(
-                                state = listState,
-                                contentPadding = PaddingValues(vertical = 4.dp, horizontal = layout.padding / 2),
-                                modifier = Modifier.fillMaxSize().focusRequester(containerFr).focusGroup().focusRestorer().rightStickScroll(listState),
-                            ) {
-                                items(count = items.itemCount, key = items.itemKey { it.id }, contentType = { "row" }) { index ->
-                                    val rom = items.peek(index)
-                                    if (rom == null) {
-                                        GameRowSkeleton()
-                                    } else {
-                                        val fr = if (index == pendingFocusIndex) remember { FocusRequester() } else null
-                                        GameRow(
-                                            rom = rom,
-                                            status = statusOf(rom, presence, progress),
-                                            showPlatform = showPlatform,
-                                            modifier = if (fr != null) Modifier.focusRequester(fr) else Modifier,
-                                            selecting = selecting,
-                                            selected = picked.containsKey(rom.id),
-                                            onFocused = { focusedRom = it; lastFocused = index },
-                                            onClick = {
-                                                if (selecting) {
-                                                    if (picked.remove(rom.id) == null) picked[rom.id] = rom
-                                                } else onOpenGame(rom.id)
-                                            },
-                                            onLongClick = { if (installed) selecting = true },
-                                        )
-                                        if (fr != null) LaunchedEffect(index) { runCatching { fr.requestFocus() }; pendingFocusIndex = -1 }
-                                    }
-                                }
-                            }
-                        }
-                        JumpLabel(jumpLabel, Modifier.align(Alignment.Center))
+                    if (typing && RommTheme.isPopo && !aside) {
+                        PopoNetrunner(Modifier.size(if (layout.isShort) 36.dp else 64.dp), interactive = true, stroke = stroke)
                     }
-                    if (railVisible) {
-                        AlphabetRail(letters = letters, current = currentLetter, onJump = ::jump, onRelease = { holdHints = false })
+                }
+            }
+            Box(Modifier.weight(1f).fillMaxWidth()) {
+                when {
+                    // Keep the message legible on a short screen. Retry normally grabs gamepad
+                    // focus, so only expose it when the keyboard has yielded the controls.
+                    typing && items.itemCount == 0 && refresh !is LoadState.Loading -> {
+                        val message = when {
+                            refresh is LoadState.Error -> ApiException.from(refresh.error).userMessage(context)
+                            resultsShown -> stringResource(R.string.search_no_results, appliedTerm)
+                            else -> emptyMessage ?: stringResource(R.string.library_empty)
+                        }
+                        Text(
+                            message, modifier = Modifier.align(Alignment.Center).padding(horizontal = layout.padding),
+                            style = MaterialTheme.typography.bodyLarge, maxLines = 2, overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                    refresh is LoadState.Error && items.itemCount == 0 -> {
+                        val err = ApiException.from(refresh.error)
+                        ErrorState(message = err.userMessage(context), onRetry = { vm.retryOnline(); items.retry() })
+                    }
+                    refresh is LoadState.NotLoading && items.itemCount == 0 -> {
+                        EmptyState(
+                            icon = Icons.Rounded.SearchOff,
+                            title = if (resultsShown) stringResource(R.string.search_no_results, appliedTerm) else emptyMessage ?: stringResource(R.string.library_empty),
+                            // Offline the search only sees the pages ever cached: say so rather than
+                            // claim the game does not exist.
+                            subtitle = if (resultsShown && state.offline) stringResource(R.string.search_no_results_offline) else null,
+                        )
+                    }
+                    else -> Row(Modifier.fillMaxSize()) {
+                        val failed = items.loadState.let { it.refresh is LoadState.Error ||
+                            it.append is LoadState.Error || it.prepend is LoadState.Error }
+                        val touch = if (failed && !typing && !state.offline) {
+                            Modifier.libraryTouchRetry(isGrid, appliedTerm, ::failedTouchEdge) {
+                                // The finger has chosen this viewport. A failed letter
+                                // must not pull it back after the new page arrives.
+                                cancelRecoveryFocus()
+                                items.retry()
+                            }
+                        } else Modifier
+                        BoxWithConstraints(Modifier.weight(1f).fillMaxSize().then(touch).onPreviewKeyEvent { key ->
+                            val event = key.nativeKeyEvent
+                            if (event.action == android.view.KeyEvent.ACTION_DOWN) {
+                                when (event.keyCode) {
+                                    android.view.KeyEvent.KEYCODE_DPAD_UP -> retryPadMove(false, event.repeatCount != 0)
+                                    android.view.KeyEvent.KEYCODE_DPAD_DOWN -> retryPadMove(true, event.repeatCount != 0)
+                                    android.view.KeyEvent.KEYCODE_DPAD_LEFT,
+                                    android.view.KeyEvent.KEYCODE_DPAD_RIGHT -> horizontalMove()
+                                }
+                            }
+                            false // Leave keyboard navigation entirely to the grid and list.
+                        }) {
+                            // This viewport is already net of the actor, toolbar, index and pad hints.
+                            // Preserve the cover aspect ratio and allow two title lines at the user's text size.
+                            val fitList = RommTheme.isPopo && !isGrid && layout.fontScale <= 1.05f
+                            val fitRow = RommTheme.isPopo && isGrid
+                            val verticalInset = if (fitRow && maxHeight < 195.dp) 4.dp else layout.padding
+                            val maxArt = if (fitRow) {
+                                val label = (34 * layout.fontScale.coerceAtLeast(1f)).dp
+                                ((maxHeight - verticalInset*2 - label - 14.dp)*COVER_RATIO).coerceAtLeast(32.dp)
+                            } else androidx.compose.ui.unit.Dp.Infinity
+                            val defaultCount = (maxWidth / layout.coverMinCell).toInt().coerceIn(2, layout.maxColumns)
+                            val columns = if (!fitRow) defaultCount else {
+                                val usefulWidth = maxWidth - layout.padding*2 + layout.gap
+                                val target = (maxArt + 16.dp).coerceAtLeast(84.dp) + layout.gap
+                                kotlin.math.ceil(usefulWidth / target).toInt().coerceIn(defaultCount, layout.maxColumns)
+                            }
+                            // Cells wider than a thumbnail get the full-resolution cover.
+                            val largeCovers = remember(maxWidth, columns) { maxWidth / columns >= 110.dp }
+                            LaunchedEffect(columns, items.itemCount) {
+                                gridColumns = columns
+                                gridFocus.columns = columns
+                                gridFocus.itemCount = items.itemCount
+                            }
+                            if (isGrid) {
+                                CompositionLocalProvider(LocalBringIntoViewSpec provides GridBringIntoViewSpec) {
+                                LazyVerticalGrid(
+                                    columns = GridCells.Fixed(columns),
+                                    state = gridState,
+                                    contentPadding = PaddingValues(horizontal = layout.padding, vertical = verticalInset),
+                                    horizontalArrangement = Arrangement.spacedBy(layout.gap),
+                                    verticalArrangement = Arrangement.spacedBy(layout.gap),
+                                    modifier = Modifier.fillMaxSize().focusRequester(containerFr).focusGroup()
+                                        .gridDpadNavigation(gridFocus).rightStickScroll(gridState),
+                                ) {
+                                    items(count = items.itemCount, key = items.itemKey { it.id }, contentType = { "rom" }) { index ->
+                                        val rom = items.peek(index)
+                                        if (rom == null) {
+                                            GameCardSkeleton()
+                                        } else {
+                                            GameCard(
+                                                rom = rom,
+                                                status = statusOf(rom, presence, progress),
+                                                showPlatform = showPlatform,
+                                                platformIconUrl = if (showPlatform) vm.platformIconUrl(rom.platformSlug) else null,
+                                                modifier = Modifier.gridFocusItem(index, gridFocus),
+                                                largeCover = largeCovers,
+                                                maxArtWidth = maxArt,
+                                                onFocused = { onGameFocused(index) },
+                                                selecting = selecting,
+                                                selected = picked.containsKey(rom.id),
+                                                onClick = {
+                                                    if (selecting) {
+                                                        if (picked.remove(rom.id) == null) picked[rom.id] = rom
+                                                    } else {
+                                                        if (globalSearch || searchOpen) lastFocused = index
+                                                        onOpenGame(rom.id)
+                                                    }
+                                                },
+                                                onLongClick = { if (installed) selecting = true },
+                                            )
+                                        }
+                                    }
+                                }
+                                }
+                            } else {
+                                // Fit whole rows under the actor without changing the text size.
+                                // The four dp top inset and rounding need a few spare pixels.
+                                val room = (maxHeight - 7.dp).coerceAtLeast(48.dp)
+                                val visibleRows = (room / 48.dp).toInt().coerceAtLeast(1)
+                                val rowHeight = when {
+                                    typing && layout.fontScale <= 1.1f -> 48.dp
+                                    fitList -> (room / visibleRows).coerceIn(48.dp, layout.listRowHeight)
+                                    else -> layout.listRowHeight
+                                }
+                                LazyColumn(
+                                    state = listState,
+                                    contentPadding = PaddingValues(vertical = 4.dp, horizontal = layout.padding / 2),
+                                    modifier = Modifier.fillMaxSize().focusRequester(containerFr).focusGroup().focusRestorer().rightStickScroll(listState, enabled = !typing),
+                                ) {
+                                    items(count = items.itemCount, key = items.itemKey { it.id }, contentType = { "row" }) { index ->
+                                        val rom = items.peek(index)
+                                        if (rom == null) {
+                                            GameRowSkeleton(rowHeight = rowHeight)
+                                        } else {
+                                            val fr = if (!typing && index == pendingFocusIndex) remember { FocusRequester() } else null
+                                            GameRow(
+                                                rom = rom,
+                                                rowHeight = rowHeight,
+                                                status = statusOf(rom, presence, progress),
+                                                showPlatform = showPlatform,
+                                                modifier = if (fr != null) Modifier.focusRequester(fr) else Modifier,
+                                                selecting = selecting,
+                                                selected = picked.containsKey(rom.id),
+                                                onFocused = { onGameFocused(index) },
+                                                onClick = {
+                                                    if (selecting) {
+                                                        if (picked.remove(rom.id) == null) picked[rom.id] = rom
+                                                    } else {
+                                                        if (globalSearch || searchOpen) lastFocused = index
+                                                        onOpenGame(rom.id)
+                                                    }
+                                                },
+                                                onLongClick = { if (installed) selecting = true },
+                                            )
+                                            if (fr != null) LaunchedEffect(index, fr) {
+                                                repeat(5) {
+                                                    if (pendingFocusIndex != index) return@LaunchedEffect
+                                                    // A paging refresh can detach the old row during placement.
+                                                    val focused = try { fr.requestFocus() } catch (_: IllegalStateException) { false }
+                                                    if (focused) {
+                                                        pendingFocusIndex = -1
+                                                        return@LaunchedEffect
+                                                    }
+                                                    androidx.compose.runtime.withFrameNanos { }
+                                                }
+                                                if (pendingFocusIndex == index) pendingFocusIndex = -1
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                            JumpLabel(jumpLabel, Modifier.align(Alignment.Center))
+                        }
+                        if (railVisible) {
+                            AlphabetRail(letters = letters, current = currentLetter, onJump = ::jump, onRelease = { holdHints = false })
+                        }
                     }
                 }
             }
         }
-        PadBar(installed, isGrid, handleDownloadsShortcut, selecting, searchable, searchOpen, fieldFocused, railVisible) {
-            // Select searches this folder. Already open: it puts the cursor back in the field, so
-            // refining a term is one press away from the results. B is the only way out.
+        if (searchable && searchOpen && folderDeck) {
+            InlineDeck(text, ::editFolder, onClose = { folderDeck = false }, onStroke = { stroke = it })
+        }
+        if (!typing) PadBar(installed, isGrid, handleDownloadsShortcut, selecting, searchable, searchOpen, railVisible) {
+            // Select opens the folder filter, or reopens its keyboard to refine the term.
             if (searchable && !selecting) {
-                bind(GamepadAction.CONTEXT_MENU, R.string.hint_search) { if (searchOpen) focusField() else onSearchOpen(true) }
+                bind(GamepadAction.CONTEXT_MENU, R.string.hint_search) { if (searchOpen) folderDeck = true else onSearchOpen(true) }
             }
             // Installed shelf: the file is already on the card, so X could only offer to
             // overwrite it. Uninstall and download-again live in the ≡ menu, which is the one
@@ -631,10 +957,8 @@ fun LibraryContent(
                 }
             }
             // A mode is a smaller world: while selecting, the bar is X and nothing else. Flipping
-            // the view or re-sorting mid-selection only gave the picks somewhere to hide. While
-            // typing the bus is muted anyway (ModalScope above); dropping the rows keeps the bar
-            // from advertising what would not fire.
-            if (!selecting && !fieldFocused) {
+            // the view or re-sorting mid-selection only gave the picks somewhere to hide.
+            if (!selecting) {
                 bind(
                     GamepadAction.TOGGLE_VIEW,
                     if (isGrid) R.string.hint_view_list else R.string.hint_view_grid,
@@ -647,7 +971,7 @@ fun LibraryContent(
             // is; held, they keep stepping, and Paging hears about it once, on release (every
             // step goes through jump(), which keeps the hold up). Silent like the section
             // shortcuts: the rail lights the letter reached and the big label names it.
-            if (railVisible && !selecting && !fieldFocused) {
+            if (railVisible && !selecting) {
                 silent(GamepadAction.PREV_LETTER, repeat = true) { letters.step(anchorIndex, -1)?.let(::jump) }
                 silent(GamepadAction.NEXT_LETTER, repeat = true) { letters.step(anchorIndex, +1)?.let(::jump) }
             }
@@ -687,61 +1011,4 @@ private fun statusOf(rom: Rom, presence: Map<String, Set<String>>, progress: Map
     val present = presence[rom.platformSlug]?.contains(rom.nameKey) == true
     val p = progress[rom.id]
     return if (!present && p == null) ItemStatus.NONE else ItemStatus(present, p)
-}
-
-/**
- * The folder search box. Built on BasicTextField with Material's outlined decoration so it can
- * sit at 48 dp (the floor its icon slots impose) instead of the 56 dp an OutlinedTextField
- * insists on: on a short handheld screen those 8 dp are a visible slice of the one row of covers
- * left under the keyboard.
- */
-@Composable
-private fun FolderSearchField(
-    value: String,
-    onValueChange: (String) -> Unit,
-    placeholder: String,
-    onSearch: () -> Unit,
-    modifier: Modifier = Modifier,
-) {
-    val interaction = remember { MutableInteractionSource() }
-    val colors = OutlinedTextFieldDefaults.colors()
-    val shape = MaterialTheme.shapes.medium
-    // The clear button is for fingers. On the pad, Up from the first result used to land on it
-    // instead of leaving the field alone; the pad clears by deleting or closes with B.
-    val touchMode = LocalInputModeManager.current.inputMode == InputMode.Touch
-    BasicTextField(
-        value = value,
-        onValueChange = onValueChange,
-        singleLine = true,
-        textStyle = MaterialTheme.typography.bodyLarge.copy(color = LocalContentColor.current),
-        cursorBrush = SolidColor(RommTheme.colors.primary),
-        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-        keyboardActions = KeyboardActions(onSearch = { onSearch() }),
-        interactionSource = interaction,
-        modifier = modifier,
-        decorationBox = { inner ->
-            OutlinedTextFieldDefaults.DecorationBox(
-                value = value,
-                innerTextField = inner,
-                enabled = true,
-                singleLine = true,
-                visualTransformation = VisualTransformation.None,
-                interactionSource = interaction,
-                placeholder = { Text(placeholder, maxLines = 1) },
-                leadingIcon = { Icon(Icons.Rounded.Search, null) },
-                trailingIcon = {
-                    if (value.isNotEmpty()) {
-                        IconButton(onClick = { onValueChange("") }, modifier = Modifier.focusProperties { canFocus = touchMode }) {
-                            Icon(Icons.Rounded.Close, stringResource(R.string.action_clear))
-                        }
-                    }
-                },
-                colors = colors,
-                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
-                container = {
-                    OutlinedTextFieldDefaults.Container(enabled = true, isError = false, interactionSource = interaction, colors = colors, shape = shape)
-                },
-            )
-        },
-    )
 }

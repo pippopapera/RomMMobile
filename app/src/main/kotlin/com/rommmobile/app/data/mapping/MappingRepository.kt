@@ -3,8 +3,10 @@ package com.rommmobile.app.data.mapping
 import android.content.Context
 import androidx.compose.runtime.Immutable
 import com.rommmobile.app.core.storage.FileGateway
+import com.rommmobile.app.core.storage.FileInfo
 import com.rommmobile.app.core.storage.FileGatewayFactory
 import com.rommmobile.app.core.storage.StorageRoot
+import com.rommmobile.app.core.storage.listForIndex
 import com.rommmobile.app.core.storage.normalizeFolderName
 import com.rommmobile.app.core.util.FileLogger
 import com.rommmobile.app.data.db.FolderMappingDao
@@ -14,10 +16,16 @@ import com.rommmobile.app.data.prefs.Launcher
 import com.rommmobile.app.data.prefs.SettingsStore
 import com.rommmobile.app.data.repo.Platform
 import dagger.hilt.android.qualifiers.ApplicationContext
+import java.io.IOException
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import javax.inject.Inject
 import javax.inject.Singleton
@@ -55,10 +63,12 @@ class MappingRepository @Inject constructor(
     private val log: FileLogger,
 ) {
     val map: PlatformMap get() = loader.load()
+    private val rootWrite = Mutex()
 
     fun observeAll(): Flow<List<FolderMapping>> = dao.observeAll().map { list -> list.map { it.toModel() } }
     fun observe(slug: String): Flow<FolderMapping?> = dao.observeBySlug(slug).map { it?.toModel() }
     suspend fun get(slug: String): FolderMapping? = dao.bySlug(slug)?.toModel()
+    internal suspend fun snapshot(slug: String): FolderMappingEntity? = dao.bySlug(slug)
 
     suspend fun gateway(): FileGateway? {
         val root = settings.storageRoot.first() ?: return null
@@ -67,30 +77,68 @@ class MappingRepository @Inject constructor(
 
     fun gatewayFor(root: StorageRoot): FileGateway = FileGatewayFactory.create(context, root)
 
-    suspend fun resolve(platform: Platform, gatewayOverride: FileGateway? = null, launcherOverride: Launcher? = null): Resolution = withContext(Dispatchers.IO) {
+    internal suspend fun stillUses(root: StorageRoot): Boolean = settings.storageRoot.first() == root
+
+    internal suspend fun setStorageRoot(root: StorageRoot) {
+        rootWrite.withLock { settings.setStorageRoot(root) }
+    }
+
+    suspend fun resolve(platform: Platform, gatewayOverride: FileGateway? = null, launcherOverride: Launcher? = null): Resolution =
+        resolve(platform, gatewayOverride, launcherOverride, DiscoveryFolders())
+
+    private suspend fun resolve(
+        platform: Platform, gatewayOverride: FileGateway?, launcherOverride: Launcher?, folders: DiscoveryFolders,
+    ): Resolution = withContext(Dispatchers.IO) {
         val gateway = gatewayOverride ?: gateway() ?: return@withContext Resolution.NoRoot
         val launcher = launcherOverride ?: settings.launcher.first()
-        dao.bySlug(platform.slug)?.let { existing ->
+        fun directoryNames() = folders.at(gateway.root) { gateway.listForIndex("") }
+        val existing = dao.bySlug(platform.slug)
+        if (existing != null) {
             // A stored mapping stays valid only while its folder exists.
-            val stillThere = existing.source == MappingSource.USER || runCatching {
-                gateway.list(existing.relDir.substringBeforeLast('/', "")).any { it.isDirectory && it.name == existing.relDir.substringAfterLast('/') }
-            }.getOrDefault(true)
+            val stillThere = existing.source == MappingSource.USER || try {
+                val parent = existing.relDir.substringBeforeLast('/', "")
+                val child = existing.relDir.substringAfterLast('/')
+                if (parent.isEmpty()) stillListed(child, directoryNames()) { gateway.listForIndex("") }
+                else gateway.listForIndex(parent).any { it.isDirectory && it.name.equals(child, ignoreCase = true) }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                true
+            }
             if (stillThere) {
                 return@withContext Resolution.Resolved(existing.toModel())
             }
         }
         val aliases = map.aliasKeys(platform.slug) + normalizeFolderName(platform.fsSlug)
-        val dirs = runCatching { gateway.list("") }.getOrElse { e -> log.w("Mapping", "cannot list root", e); emptyList() }
-            .filter { it.isDirectory }
-        val hits = dirs.filter { normalizeFolderName(it.name) in aliases }
+        val hits = try {
+            directoryNames().matching(aliases)
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (e: Exception) {
+            log.w("Mapping", "cannot list root", e)
+            emptyList()
+        }
+        val found = try {
+            discoveryCandidates(hits, gateway::listExisting)
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (failure: Exception) {
+            log.w("Mapping", "cannot verify candidates", failure)
+            return@withContext Resolution.NoRoot
+        }
         when {
-            hits.size == 1 -> {
-                val name = hits.first().name
-                val count = countFiles(gateway, name)
-                return@withContext Resolution.Resolved(save(platform.slug, name, MappingSource.DISCOVERED, count))
+            found.size == 1 -> {
+                val (name, count) = found.first()
+                val proposed = FolderMappingEntity(platform.slug, name, MappingSource.DISCOVERED, count, System.currentTimeMillis())
+                // Do no directory IO under this lock. The onboarding preview can precede the root write.
+                val result = rootWrite.withLock {
+                    if (stillUses(gateway.root)) dao.publishDiscovery(existing, proposed)
+                    else if (gatewayOverride != null) proposed else null
+                } ?: return@withContext Resolution.NoRoot
+                if (result === proposed) log.i("Mapping", "${platform.slug} -> $name (DISCOVERED, $count files)")
+                return@withContext Resolution.Resolved(result.toModel())
             }
-            hits.size > 1 -> {
-                val found = hits.map { FolderCandidate(it.name, countFiles(gateway, it.name)) }
+            found.size > 1 -> {
                 val ranked = map.rankCandidates(platform.slug, launcher, found)
                 return@withContext Resolution.Ambiguous(ranked, ranked.first().relDir)
             }
@@ -107,33 +155,34 @@ class MappingRepository @Inject constructor(
      * at all, so its games would stay invisible under "Installed" until the user downloaded
      * something for it. Choosing a download target stays a separate, explicit decision.
      */
-    suspend fun candidateDirs(platforms: List<Platform>): Map<String, List<String>> = withContext(Dispatchers.IO) {
-        val gateway = gateway() ?: return@withContext emptyMap()
-        val dirs = runCatching { gateway.list("") }.getOrElse { e ->
-            log.w("Mapping", "cannot list root for candidates", e); return@withContext emptyMap()
-        }.filter { it.isDirectory }
-        val byName = HashMap<String, String>(dirs.size)
-        for (d in dirs) byName.putIfAbsent(normalizeFolderName(d.name), d.name)
-        platforms.associate { p ->
-            val aliases = map.aliasKeys(p.slug) + normalizeFolderName(p.fsSlug)
-            p.slug to aliases.mapNotNull { byName[it] }.distinct()
-        }.filterValues { it.isNotEmpty() }
-    }
+    suspend fun candidateDirs(platforms: List<Platform>, gateway: FileGateway): Map<String, List<String>> =
+        withContext(Dispatchers.IO) { map.candidateDirs(platforms, gateway) }
 
     /** Runs the cascade for every platform; used by the onboarding summary and the settings table. */
-    suspend fun discoverAll(platforms: List<Platform>, gateway: FileGateway? = null, launcher: Launcher? = null): List<Pair<Platform, Resolution>> =
-        platforms.map { it to resolve(it, gateway, launcher) }
+    suspend fun discoverAll(platforms: List<Platform>, gateway: FileGateway? = null, launcher: Launcher? = null): List<Pair<Platform, Resolution>> {
+        val folders = DiscoveryFolders()
+        return withContext(Dispatchers.IO) {
+            platforms.map { it to resolve(it, gateway, launcher, folders) }
+        }
+    }
 
     suspend fun setUserMapping(slug: String, relDir: String): Unit = withContext(Dispatchers.IO) {
         val gw = gateway()
         val count = gw?.let { countFiles(it, relDir) } ?: 0
-        save(slug, relDir, MappingSource.USER, count)
+        rootWrite.withLock {
+            if (settings.storageRoot.first() == gw?.root) save(slug, relDir, MappingSource.USER, count)
+        }
     }
 
     suspend fun createFolder(slug: String, name: String): FolderMapping? = withContext(Dispatchers.IO) {
+        if (!isFolderPath(name)) return@withContext null
         val gw = gateway() ?: return@withContext null
-        if (!gw.ensureDir(name)) return@withContext null
-        save(slug, name, MappingSource.CREATED, 0)
+        val created = ensureMappingFolder { gw.ensureDir(name) }
+        currentCoroutineContext().ensureActive()
+        if (!created) return@withContext null
+        rootWrite.withLock {
+            if (stillUses(gw.root)) save(slug, name, MappingSource.CREATED, 0) else null
+        }
     }
 
     suspend fun chooseCandidate(slug: String, relDir: String): FolderMapping = withContext(Dispatchers.IO) {
@@ -146,9 +195,19 @@ class MappingRepository @Inject constructor(
     /** Launcher or root changed: user overrides survive, everything automatic is recomputed. */
     suspend fun resetAutomatic() = dao.deleteAutomatic()
 
+    internal suspend fun missingAutomatic(gateway: FileGateway): List<FolderMappingEntity> = withContext(Dispatchers.IO) {
+        missingFolders(dao.all().filter { it.source != MappingSource.USER }, gateway::listExisting)
+    }
+
     suspend fun refreshCounts() = withContext(Dispatchers.IO) {
         val gw = gateway() ?: return@withContext
-        for (m in dao.all()) dao.setFileCount(m.platformSlug, countFiles(gw, m.relDir))
+        for (m in dao.all()) {
+            val count = readFolderCount { gw.listForIndex(m.relDir) } ?: continue
+            if (m.fileCount == count) continue
+            rootWrite.withLock {
+                if (stillUses(gw.root)) dao.setFileCount(m.platformSlug, m.relDir, m.updatedAt, m.fileCount, count)
+            }
+        }
     }
 
     private suspend fun save(slug: String, relDir: String, source: MappingSource, count: Int): FolderMapping {
@@ -160,7 +219,43 @@ class MappingRepository @Inject constructor(
 
     /** ES-DE drops a `systeminfo.txt` in every folder it creates: a folder holding only that is empty. */
     private fun countFiles(gw: FileGateway, relDir: String): Int =
-        runCatching { gw.list(relDir).count { !it.name.equals("systeminfo.txt", ignoreCase = true) } }.getOrDefault(0)
+        readFolderCount { gw.list(relDir) } ?: 0
 
     private fun FolderMappingEntity.toModel() = FolderMapping(platformSlug, relDir, source, fileCount)
+}
+
+/** Propagate discovery failures: an empty result is authoritative only after a successful listing. */
+internal fun PlatformMap.candidateDirs(platforms: List<Platform>, gateway: FileGateway): Map<String, List<String>> {
+    val byName = gateway.listForIndex("").filter { it.isDirectory }
+        .groupBy({ normalizeFolderName(it.name) }, { it.name })
+    return platforms.associate { p ->
+        val aliases = aliasKeys(p.slug) + normalizeFolderName(p.fsSlug)
+        p.slug to aliases.flatMap { byName[it].orEmpty() }.distinct()
+    }.filterValues { it.isNotEmpty() }
+}
+
+/** Only a complete listing proves an absence. One listing serves every folder with the same parent. */
+internal fun missingFolders(mappings: List<FolderMappingEntity>, list: (String) -> List<FileInfo>?): List<FolderMappingEntity> =
+    mappings.groupBy { it.relDir.substringBeforeLast('/', "") }.flatMap { (parent, group) ->
+        val names = try {
+            list(parent).orEmpty().filter { it.isDirectory }.map { it.name }
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            return@flatMap emptyList()
+        }
+        group.filter { m -> names.none { it.equals(m.relDir.substringAfterLast('/'), ignoreCase = true) } }
+    }
+
+/** An empty name would assign the ROM root itself, and dots could leave it. */
+internal fun isFolderPath(name: String): Boolean =
+    name.split('/').none { it.isBlank() || it == "." || it == ".." }
+
+/** A revoked grant or an incomplete directory read is a failed creation. */
+internal inline fun ensureMappingFolder(ensure: () -> Boolean): Boolean = try {
+    ensure()
+} catch (_: SecurityException) {
+    false
+} catch (_: IOException) {
+    false
 }

@@ -11,6 +11,12 @@ import java.util.UUID
 
 internal data class SafChild(val docId: String, val name: String, val isDir: Boolean, val size: Long, val modified: Long)
 
+internal fun List<SafChild>.indexedChild(name: String, isDirectory: Boolean, sizeBytes: Long, modified: Long? = null): SafChild? =
+    singleOrNull { it.name == name }?.takeIf {
+        it.isDir == isDirectory && (isDirectory || it.size == sizeBytes) &&
+            (modified == null || it.modified == modified)
+    }
+
 /** Keep the old document recoverable until the provider has published the verified copy. */
 internal fun publishSafFile(
     temporary: String, target: String, expected: Long, original: SafChild?,
@@ -50,6 +56,42 @@ internal fun publishSafFile(
     }
 }
 
+/** relDir -> document id, filled lazily; invalidated when directories are removed or moved. */
+internal class SafDirectories(
+    private val rootDocId: String,
+    private val children: (String) -> List<SafChild>,
+    private val create: (parentId: String, name: String) -> String?,
+) {
+    private val ids = HashMap<String, String>()
+
+    fun find(relDir: String, create: Boolean): String? {
+        if (relDir.isEmpty()) return rootDocId
+        ids[relDir]?.let { return it }
+        val parentId = find(relDir.substringBeforeLast('/', ""), create) ?: return null
+        val name = relDir.substringAfterLast('/')
+        val existing = children(parentId).firstOrNull { it.isDir && it.name.equals(name, ignoreCase = true) }
+        val id = existing?.docId ?: (if (create) create(parentId, name) else null) ?: return null
+        ids[relDir] = id
+        return id
+    }
+
+    /**
+     * An id can outlive its folder, and some providers answer it with an empty listing. Only the
+     * parent knows whether this name still exists, so ask it again: one listing per path segment.
+     */
+    fun current(relDir: String): String? {
+        if (relDir.isEmpty()) return rootDocId
+        val known = ids.remove(relDir)
+        val id = if (current(relDir.substringBeforeLast('/', "")) == null) null else find(relDir, create = false)
+        if (known != null && known != id) ids.keys.removeAll { it.startsWith("$relDir/") }
+        return id
+    }
+
+    fun remember(relDir: String, id: String) { ids[relDir] = id }
+
+    fun forget(relDir: String) { ids.keys.removeAll { it == relDir || it.startsWith("$relDir/") } }
+}
+
 /**
  * Storage Access Framework implementation on top of DocumentsContract (no DocumentFile:
  * it re-queries the provider for every property and is painfully slow on big folders).
@@ -63,10 +105,13 @@ class SafFileGateway(private val context: Context, override val root: StorageRoo
     private val treeUri: Uri = Uri.parse(root.treeUri)
     private val rootDocId: String = DocumentsContract.getTreeDocumentId(treeUri)
 
-    /** relDir -> document id, filled lazily; invalidated when directories are created. */
-    private val dirCache = HashMap<String, String>()
+    private val directories = SafDirectories(rootDocId, { children(it) }) { parentId, name ->
+        val parentUri = DocumentsContract.buildDocumentUriUsingTree(treeUri, parentId)
+        DocumentsContract.createDocument(resolver, parentUri, DocumentsContract.Document.MIME_TYPE_DIR, name)
+            ?.let { DocumentsContract.getDocumentId(it) }
+    }
 
-    private fun children(docId: String): List<SafChild> {
+    private fun children(docId: String, requireMetadata: Boolean = false): List<SafChild> {
         val uri = DocumentsContract.buildChildDocumentsUriUsingTree(treeUri, docId)
         val out = ArrayList<SafChild>()
         val projection = arrayOf(
@@ -79,7 +124,13 @@ class SafFileGateway(private val context: Context, override val root: StorageRoo
         val cursor = resolver.query(uri, projection, null, null, null)
             ?: throw java.io.IOException("Cannot read document directory")
         cursor.use { c ->
+            if (c.extras.getBoolean(DocumentsContract.EXTRA_LOADING) ||
+                c.extras.containsKey(DocumentsContract.EXTRA_ERROR)
+            ) throw java.io.IOException("Incomplete document directory")
             while (c.moveToNext()) {
+                if (requireMetadata && (c.isNull(0) || c.isNull(1) || c.isNull(2) ||
+                        c.isNull(3) || c.isNull(4))
+                ) throw java.io.IOException("Incomplete document metadata")
                 val name = c.getString(1) ?: continue
                 val mime = c.getString(2)
                 out += SafChild(
@@ -94,21 +145,7 @@ class SafFileGateway(private val context: Context, override val root: StorageRoo
         return out
     }
 
-    private fun dirDocId(relDir: String, create: Boolean): String? {
-        if (relDir.isEmpty()) return rootDocId
-        dirCache[relDir]?.let { return it }
-        val parentRel = relDir.substringBeforeLast('/', "")
-        val name = relDir.substringAfterLast('/')
-        val parentId = dirDocId(parentRel, create) ?: return null
-        val existing = children(parentId).firstOrNull { it.isDir && it.name.equals(name, ignoreCase = true) }
-        val id = existing?.docId ?: if (create) {
-            val parentUri = DocumentsContract.buildDocumentUriUsingTree(treeUri, parentId)
-            val created = DocumentsContract.createDocument(resolver, parentUri, DocumentsContract.Document.MIME_TYPE_DIR, name) ?: return null
-            DocumentsContract.getDocumentId(created)
-        } else return null
-        dirCache[relDir] = id
-        return id
-    }
+    private fun dirDocId(relDir: String, create: Boolean): String? = directories.find(relDir, create)
 
     private fun childByName(relDir: String, name: String): SafChild? {
         val id = dirDocId(relDir, create = false) ?: return null
@@ -118,9 +155,22 @@ class SafFileGateway(private val context: Context, override val root: StorageRoo
 
     override fun exists(relDir: String, name: String): Boolean = childByName(relDir, name) != null
 
-    override fun list(relDir: String): List<FileInfo> {
-        val id = dirDocId(relDir, create = false) ?: return emptyList()
-        return children(id).filterNot { it.name.startsWith(".") }.map { FileInfo(it.name, it.isDir, it.size, it.modified) }
+    override fun list(relDir: String): List<FileInfo> = visible(dirDocId(relDir, create = false)).orEmpty()
+
+    override fun listExisting(relDir: String): List<FileInfo>? = visible(directories.current(relDir))
+
+    private fun visible(id: String?): List<FileInfo>? = id?.let { dir ->
+        children(dir).filterNot { it.name.startsWith(".") }.map { FileInfo(it.name, it.isDir, it.size, it.modified) }
+    }
+
+    override fun ownedFolderContents(relDir: String): List<FileInfo>? {
+        // Use the exact same directory resolution as deleteIndexed. Do not
+        // use the case-insensitive lookup or a cached id for a replaced folder.
+        var id = rootDocId
+        for (folder in relDir.split('/')) {
+            id = children(id).indexedChild(folder, true, 0)?.docId ?: return null
+        }
+        return children(id, requireMetadata = true).map { FileInfo(it.name, it.isDir, it.size, it.modified) }
     }
 
     override fun stagingEntries(relDir: String): List<FileInfo> {
@@ -129,6 +179,20 @@ class SafFileGateway(private val context: Context, override val root: StorageRoo
     }
 
     override fun ensureDir(relDir: String): Boolean = dirDocId(relDir, create = true) != null
+
+    override fun createStaging(parent: String, name: String): StagingDirectory? {
+        if (!validIndexedPath(parent, name)) return null
+        val parentId = dirDocId(parent, create = false) ?: return null
+        if (children(parentId).any { it.name.equals(name, ignoreCase = true) }) return null
+        val uri = DocumentsContract.buildDocumentUriUsingTree(treeUri, parentId)
+        val made = DocumentsContract.createDocument(resolver, uri, DocumentsContract.Document.MIME_TYPE_DIR, name)
+            ?: return null
+        val id = DocumentsContract.getDocumentId(made)
+        fun current() = children(parentId).indexedChild(name, true, 0)?.takeIf { it.docId == id }
+        val child = current() ?: return null
+        directories.remember(if (parent.isEmpty()) name else "$parent/$name", id)
+        return StagingDirectory(isCurrent = { current() != null }, discard = { removeChild(parent, name, child) })
+    }
 
     override fun openOutput(relDir: String, name: String): OutputStream {
         val dirId = dirDocId(relDir, create = true) ?: throw FileNotFoundException("Cannot create $relDir")
@@ -185,10 +249,24 @@ class SafFileGateway(private val context: Context, override val root: StorageRoo
         }
     }
 
+    override fun deleteIndexed(relDir: String, name: String, isDirectory: Boolean, sizeBytes: Long, modified: Long?): Boolean {
+        if (!validIndexedPath(relDir, name)) return false
+        var id = rootDocId
+        if (relDir.isNotEmpty()) for (folder in relDir.split('/')) {
+            id = children(id).indexedChild(folder, true, 0)?.docId ?: return false
+        }
+        val child = children(id).indexedChild(name, isDirectory, sizeBytes, modified) ?: return false
+        return removeChild(relDir, name, child)
+    }
+
     override fun delete(relDir: String, name: String): Boolean {
         val child = childByName(relDir, name) ?: return false
+        return removeChild(relDir, name, child)
+    }
+
+    private fun removeChild(relDir: String, name: String, child: SafChild): Boolean {
         val ok = runCatching { DocumentsContract.deleteDocument(resolver, DocumentsContract.buildDocumentUriUsingTree(treeUri, child.docId)) }.getOrDefault(false)
-        if (child.isDir) dirCache.keys.removeAll { it == "$relDir/$name".trimStart('/') || it.startsWith("$relDir/$name/".trimStart('/')) }
+        if (child.isDir) directories.forget("$relDir/$name".trimStart('/'))
         return ok
     }
 
@@ -209,7 +287,7 @@ class SafFileGateway(private val context: Context, override val root: StorageRoo
                     DocumentsContract.buildDocumentUriUsingTree(treeUri, toId),
                 )
             }.getOrNull()
-            dirCache.keys.removeAll { it.startsWith("$fromRelDir/$name".trimStart('/')) }
+            directories.forget("$fromRelDir/$name".trimStart('/'))
             val moved = childByName(toRelDir, name)
             val remaining = childByName(fromRelDir, name)
             if (moved != null) return remaining == null && moved.isDir == child.isDir &&

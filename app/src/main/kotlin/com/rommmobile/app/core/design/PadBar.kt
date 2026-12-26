@@ -101,6 +101,7 @@ class PadMapBuilder internal constructor() {
 fun PadBar(vararg keys: Any?, modifier: Modifier = Modifier, content: PadMapBuilder.() -> Unit) {
     val map = PadMapBuilder().apply(content).toMap()
     GamepadActions(*keys, onRepeat = { action -> map.dispatch(action, repeat = true) }) { action -> map.dispatch(action) }
+    if (map.rows.all { it.label == null }) return
     val hasGamepad by rememberHasGamepad()
     // A button the user left unbound cannot fire, so its hint would be a lie.
     val buttons by LocalGamepad.current.mapFlow.collectAsState()

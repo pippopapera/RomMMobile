@@ -14,7 +14,6 @@ import androidx.compose.ui.graphics.painter.BitmapPainter
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.unit.dp
 import androidx.core.graphics.createBitmap
-import androidx.core.graphics.set
 import com.google.zxing.BarcodeFormat
 import com.google.zxing.EncodeHintType
 import com.google.zxing.qrcode.QRCodeWriter
@@ -45,10 +44,12 @@ private fun encodeQr(content: String, size: Int): ImageBitmap? = runCatching {
     )
     val matrix = QRCodeWriter().encode(content, BarcodeFormat.QR_CODE, size, size, hints)
     val bmp = createBitmap(matrix.width, matrix.height)
-    for (x in 0 until matrix.width) {
-        for (y in 0 until matrix.height) {
-            bmp[x, y] = if (matrix.get(x, y)) android.graphics.Color.BLACK else android.graphics.Color.WHITE
+    val row = IntArray(matrix.width)
+    for (y in 0 until matrix.height) {
+        for (x in 0 until matrix.width) {
+            row[x] = if (matrix.get(x, y)) android.graphics.Color.BLACK else android.graphics.Color.WHITE
         }
+        bmp.setPixels(row, 0, matrix.width, 0, y, matrix.width, 1)
     }
     bmp.asImageBitmap()
 }.getOrNull()

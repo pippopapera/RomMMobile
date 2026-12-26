@@ -7,6 +7,7 @@ import android.view.InputDevice
 import android.view.KeyEvent
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -24,7 +25,7 @@ import androidx.compose.material.icons.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.ArrowDownward
 import androidx.compose.material.icons.rounded.ArrowForward
 import androidx.compose.material.icons.rounded.ArrowUpward
-import androidx.compose.material3.Icon
+import com.rommmobile.app.core.design.RommIcon as Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -317,9 +318,14 @@ fun ButtonFace(button: LogicalButton, size: Dp, modifier: Modifier = Modifier) {
         LogicalButton.RIGHT -> Icons.Rounded.ArrowForward
         else -> null
     }
-    Box(modifier.size(size).background(colors.gray, CircleShape), contentAlignment = Alignment.Center) {
-        if (arrow != null) Icon(arrow, null, tint = Color.White, modifier = Modifier.size(size * 0.6f))
-        else Text(button.name, fontWeight = FontWeight.Bold, color = Color.White, style = if (size >= 40.dp) MaterialTheme.typography.titleMedium else MaterialTheme.typography.labelSmall)
+    val face = if (RommTheme.isPopo) {
+        Modifier.background(colors.primary, MaterialTheme.shapes.medium)
+            .border(2.dp, colors.primaryLighten, MaterialTheme.shapes.medium)
+    } else Modifier.background(colors.gray, CircleShape)
+    val ink = if (RommTheme.isPopo) colors.background else Color.White
+    Box(modifier.size(size).then(face), contentAlignment = Alignment.Center) {
+        if (arrow != null) Icon(arrow, null, tint = ink, modifier = Modifier.size(size * 0.6f))
+        else Text(button.name, fontWeight = FontWeight.Bold, color = ink, style = if (size >= 40.dp) MaterialTheme.typography.titleMedium else MaterialTheme.typography.labelSmall)
     }
 }
 

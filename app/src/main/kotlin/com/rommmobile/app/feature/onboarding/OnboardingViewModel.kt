@@ -6,9 +6,11 @@ import androidx.compose.runtime.Immutable
 import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.rommmobile.app.core.network.ApiErrorKind
 import com.rommmobile.app.core.network.ApiException
 import com.rommmobile.app.core.network.ServerStore
 import com.rommmobile.app.core.network.UrlNormalizer
+import com.rommmobile.app.core.network.networkStatus
 import com.rommmobile.app.core.storage.FileGatewayFactory
 import com.rommmobile.app.core.storage.StorageRoot
 import com.rommmobile.app.core.util.FileLogger
@@ -32,7 +34,10 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -42,7 +47,8 @@ sealed interface ProbeState {
     data object Idle : ProbeState
     data object Probing : ProbeState
     data class Ok(val url: String, val version: String?) : ProbeState
-    data class Error(val message: String) : ProbeState
+    /** [offline]: nobody answered, so the address itself has not been judged yet. */
+    data class Error(val message: String, val offline: Boolean = false) : ProbeState
 }
 
 enum class AuthMethod { DEVICE, PASSWORD, TOKEN }
@@ -112,6 +118,7 @@ class OnboardingViewModel @Inject constructor(
     val session: StateFlow<Session> = auth.session
 
     private var probeJob: Job? = null
+    private var recheckJob: Job? = null
     private var devicePollJob: Job? = null
 
     init {
@@ -134,6 +141,7 @@ class OnboardingViewModel @Inject constructor(
             if (cfg.baseUrl != null) scheduleProbe(cfg.baseUrl)
             s.storageRoot?.let { checkRoot(it) }
         }
+        viewModelScope.launch { recheckWhenOffline() }
     }
 
     /* -------- step 1: server -------- */
@@ -149,11 +157,37 @@ class OnboardingViewModel @Inject constructor(
         if (input.isBlank()) return
         probeJob = viewModelScope.launch {
             delay(waitMs)
-            val result = auth.probe(input).fold(
-                onSuccess = { ProbeState.Ok(it.url, it.version) },
-                onFailure = { ProbeState.Error(ApiException.from(it).userMessage(context)) },
-            )
+            val result = checkServer(input)
             _state.update { if (it.serverInput == input) it.copy(probe = result) else it }
+        }
+    }
+
+    private suspend fun checkServer(input: String): ProbeState = auth.probe(input).fold(
+        onSuccess = { ProbeState.Ok(it.url, it.version) },
+        onFailure = {
+            val e = ApiException.from(it)
+            ProbeState.Error(e.userMessage(context), offline = e.kind == ApiErrorKind.OFFLINE || e.kind == ApiErrorKind.TIMEOUT)
+        },
+    )
+
+    /**
+     * A first setup often starts before the Wi-Fi does. The failed check used to stay on screen
+     * until the app was closed; now it is repeated quietly, and at once when the network changes.
+     * The page keeps showing the error until there is a different answer.
+     */
+    private suspend fun recheckWhenOffline() {
+        val unanswered = _state.map { s ->
+            s.serverInput.takeIf { s.step == STEP_SERVER && (s.probe as? ProbeState.Error)?.offline == true }
+        }.distinctUntilChanged()
+        combine(unanswered, context.networkStatus()) { input, _ -> input }.collect { input ->
+            // Not collectLatest: it would wait for a blocked lookup on the old network to give up.
+            recheckJob?.cancel()
+            recheckJob = input?.let {
+                viewModelScope.launch {
+                    val result = recheckUntilAnswered { checkServer(input) }
+                    _state.update { s -> if (s.serverInput == input && (s.probe as? ProbeState.Error)?.offline == true) s.copy(probe = result) else s }
+                }
+            }
         }
     }
 
@@ -264,7 +298,7 @@ class OnboardingViewModel @Inject constructor(
 
     fun setRoot(root: StorageRoot) {
         _state.update { it.copy(root = root, rootWritable = null) }
-        viewModelScope.launch { settings.setStorageRoot(root); mapping.resetAutomatic(); checkRoot(root) }
+        viewModelScope.launch { localLibrary.setRoot(root); checkRoot(root) }
     }
 
     /** Same root, fresh check: All files access may have just been granted or taken away. */
@@ -324,3 +358,17 @@ class OnboardingViewModel @Inject constructor(
         const val LAST_STEP = 6
     }
 }
+
+/** Repeats [check] until somebody answers: soon at first, then every [RECHECK_MAX_MS]. */
+internal suspend fun recheckUntilAnswered(check: suspend () -> ProbeState): ProbeState {
+    var wait = RECHECK_FIRST_MS
+    while (true) {
+        delay(wait)
+        val result = check()
+        if (result !is ProbeState.Error || !result.offline) return result
+        wait = (wait * 2).coerceAtMost(RECHECK_MAX_MS)
+    }
+}
+
+internal const val RECHECK_FIRST_MS = 500L
+internal const val RECHECK_MAX_MS = 15_000L

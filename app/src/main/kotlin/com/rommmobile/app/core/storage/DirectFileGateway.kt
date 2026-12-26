@@ -5,6 +5,7 @@ import java.io.File
 import java.io.FileOutputStream
 import java.io.IOException
 import java.io.OutputStream
+import java.nio.file.FileAlreadyExistsException
 import java.nio.file.FileVisitResult
 import java.nio.file.Files
 import java.nio.file.Path
@@ -22,6 +23,28 @@ class DirectFileGateway(override val root: StorageRoot.Direct) : FileGateway {
     override fun exists(relDir: String, name: String): Boolean = File(dir(relDir), name).exists()
 
     override fun list(relDir: String): List<FileInfo> = entries(relDir, staging = false)
+
+    override fun listExisting(relDir: String): List<FileInfo>? {
+        val result = list(relDir)
+        if (result.isEmpty() && !dir(relDir).isDirectory) {
+            if (rootFile.isDirectory && Files.notExists(dir(relDir).toPath())) return null
+            throw IOException("Cannot verify directory: $relDir")
+        }
+        return result
+    }
+
+    override fun ownedFolderContents(relDir: String): List<FileInfo>? {
+        val folder = dir(relDir)
+        if (folder.canonicalFile.toPath() != rootFile.canonicalFile.toPath().resolve(relDir)) return null
+        val children = folder.listFiles() ?: return null
+        return children.map { file ->
+            val attrs = Files.readAttributes(
+                file.toPath(), BasicFileAttributes::class.java, java.nio.file.LinkOption.NOFOLLOW_LINKS,
+            )
+            if (!attrs.isRegularFile) return null
+            FileInfo(file.name, false, attrs.size(), attrs.lastModifiedTime().toMillis())
+        }
+    }
 
     override fun stagingEntries(relDir: String): List<FileInfo> = entries(relDir, staging = true)
 
@@ -46,6 +69,30 @@ class DirectFileGateway(override val root: StorageRoot.Direct) : FileGateway {
         return d.isDirectory || d.mkdirs()
     }
 
+    override fun createStaging(parent: String, name: String): StagingDirectory? {
+        if (!validIndexedPath(parent, name)) return null
+        val directory = dir(parent).canonicalFile.toPath()
+        if (directory != rootFile.canonicalFile.toPath().resolve(parent)) return null
+        val child = directory.resolve(name)
+        try {
+            Files.createDirectory(child)
+        } catch (_: FileAlreadyExistsException) { return null }
+        fun identity(): Any? = Files.readAttributes(
+            child, BasicFileAttributes::class.java, java.nio.file.LinkOption.NOFOLLOW_LINKS,
+        ).takeIf { it.isDirectory }?.fileKey()
+        val token = identity()
+        // Providers without inode keys need a private marker, never a path-only cleanup.
+        val marker = if (token == null) Files.createFile(child.resolve(".romm-${java.util.UUID.randomUUID()}")) else null
+        return StagingDirectory(
+            isCurrent = {
+                dir(parent).canonicalFile.toPath() == directory &&
+                    Files.isDirectory(child, java.nio.file.LinkOption.NOFOLLOW_LINKS) &&
+                    if (marker == null) identity() == token else Files.isRegularFile(marker, java.nio.file.LinkOption.NOFOLLOW_LINKS)
+            },
+            discard = { delete(parent, name) },
+        )
+    }
+
     override fun openOutput(relDir: String, name: String): OutputStream {
         ensureDir(relDir)
         return FileOutputStream(File(dir(relDir), name))
@@ -61,6 +108,32 @@ class DirectFileGateway(override val root: StorageRoot.Direct) : FileGateway {
         } catch (_: java.io.IOException) { false }
     }
 
+    /** Firmware has no replace flow. Stage on the destination volume before claiming its name. */
+    internal fun moveFirmwareIn(src: File, name: String): Boolean {
+        val dst = File(rootFile, name)
+        val expected = src.length()
+        val tmp = File.createTempFile(".romm-", ".rommpart", rootFile)
+        try {
+            copyAndSync(src, tmp)
+            if (tmp.length() != expected) return false
+            publishFirmware(tmp.toPath(), dst.toPath())
+            if (dst.length() != expected) return false
+            src.delete()
+            return true
+        } finally {
+            tmp.delete()
+        }
+    }
+
+    private fun copyAndSync(src: File, tmp: File) {
+        src.inputStream().use { input ->
+            FileOutputStream(tmp).use { out ->
+                input.copyTo(out, 1 shl 18)
+                out.fd.sync()
+            }
+        }
+    }
+
     override fun moveIn(src: File, relDir: String, name: String): Boolean {
         if (!ensureDir(relDir)) return false
         val dst = File(dir(relDir), name)
@@ -73,12 +146,7 @@ class DirectFileGateway(override val root: StorageRoot.Direct) : FileGateway {
         // Hidden temp name: a frontend scanning mid-copy must not pick the partial file up.
         val tmp = File.createTempFile(".romm-", ".rommpart", dir(relDir))
         try {
-            src.inputStream().use { input ->
-                FileOutputStream(tmp).use { out ->
-                    input.copyTo(out, 1 shl 18)
-                    out.fd.sync()
-                }
-            }
+            copyAndSync(src, tmp)
             if (tmp.length() != expected) { tmp.delete(); return false }
             if (!publish(tmp, dst)) { tmp.delete(); return false }
             if (dst.length() != expected) return false
@@ -88,6 +156,22 @@ class DirectFileGateway(override val root: StorageRoot.Direct) : FileGateway {
             tmp.delete()
             throw t
         }
+    }
+
+    override fun deleteIndexed(relDir: String, name: String, isDirectory: Boolean, sizeBytes: Long, modified: Long?): Boolean {
+        if (!validIndexedPath(relDir, name)) return false
+        val parent = dir(relDir)
+        val expected = rootFile.canonicalFile.toPath().resolve(relDir)
+        if (parent.canonicalFile.toPath() != expected) return false
+        val path = File(parent, name).toPath()
+        val attrs = try {
+            Files.readAttributes(path, BasicFileAttributes::class.java, java.nio.file.LinkOption.NOFOLLOW_LINKS)
+        } catch (_: IOException) { return false }
+        if (modified != null && path.toFile().lastModified() != modified) return false
+        if (isDirectory) return attrs.isDirectory && delete(relDir, name)
+        // Never allow a scanned file to turn into a recursive directory removal.
+        if (!attrs.isRegularFile || attrs.size() != sizeBytes) return false
+        return try { Files.deleteIfExists(path) } catch (_: IOException) { false }
     }
 
     override fun delete(relDir: String, name: String): Boolean {
@@ -138,5 +222,29 @@ class DirectFileGateway(override val root: StorageRoot.Direct) : FileGateway {
         return try {
             probe.writeText("ok"); probe.delete()
         } catch (_: Throwable) { false }
+    }
+}
+
+private val firmwarePublishLock = Any()
+
+/** A hard link claims the name atomically. FAT and emulated storage may reject links.
+ * Serialize the fallback across app tasks and request a move without replacement.
+ * ATOMIC_MOVE would allow the provider to replace an existing destination.
+ */
+internal fun publishFirmware(tmp: Path, dst: Path, link: (Path, Path) -> Path = Files::createLink) {
+    synchronized(firmwarePublishLock) {
+        try {
+            link(dst, tmp)
+            return
+        } catch (exists: FileAlreadyExistsException) {
+            throw exists
+        } catch (_: UnsupportedOperationException) {
+            // The provider does not implement links.
+        } catch (_: IOException) {
+            // Android can report EPERM even when the directory is writable.
+        } catch (_: SecurityException) {
+            // Link permissions are separate from regular file access.
+        }
+        Files.move(tmp, dst)
     }
 }

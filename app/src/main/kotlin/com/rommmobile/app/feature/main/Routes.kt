@@ -8,7 +8,6 @@ import kotlinx.serialization.Serializable
 @Serializable data object HomeRoute
 @Serializable data class GameRoute(val id: Int)
 @Serializable data object DownloadsRoute
-@Serializable data object SettingsRoute
 @Serializable data object FolderMappingsRoute
 @Serializable data object DiagnosticsRoute
 @Serializable data object LocalLibraryRoute

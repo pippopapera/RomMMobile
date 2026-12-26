@@ -51,7 +51,15 @@ class GridFocusCoordinator(
 ) {
     private val requesters = HashMap<Int, FocusRequester>()
 
-    var columns by mutableIntStateOf(1)
+    private var columnCount by mutableIntStateOf(1)
+    var columns: Int
+        get() = columnCount
+        set(value) {
+            // A resize can move the selected item to a new column. Keep vertical
+            // navigation aligned with that item after the grid reflows.
+            if (value != columnCount && cursorValid) goalColumn = cursor % value.coerceAtLeast(1)
+            columnCount = value
+        }
     var itemCount by mutableIntStateOf(0)
 
     /** Index the user is on, tracked as focus lands. */
@@ -67,9 +75,15 @@ class GridFocusCoordinator(
     private var pending: Job? = null
 
     fun register(index: Int, requester: FocusRequester) { requesters[index] = requester }
-    fun unregister(index: Int) { requesters.remove(index) }
+    fun unregister(index: Int, requester: FocusRequester) {
+        // A new page may have already bound another item to the same position.
+        if (requesters[index] === requester) requesters.remove(index)
+    }
 
     fun onItemFocused(index: Int) {
+        // A vertical move sets the cursor before Compose reports focus. When the
+        // last row is short, that callback must keep the original column.
+        if (cursorValid && cursor == index) return
         cursor = index
         cursorValid = true
         if (columns > 0) goalColumn = index % columns
@@ -78,13 +92,14 @@ class GridFocusCoordinator(
     /** Moves the cursor without asking for focus; for taps, where no focus ring is wanted. */
     fun moveCursor(index: Int) {
         if (itemCount <= 0) return
+        pending?.cancel()
         cursor = index.coerceIn(0, itemCount - 1)
         cursorValid = true
         if (columns > 0) goalColumn = cursor % columns
     }
 
     /** Target for a vertical move, or null when focus should leave the grid. */
-    private fun verticalTarget(down: Boolean): Int? {
+    internal fun verticalTarget(down: Boolean): Int? {
         val cols = columns.coerceAtLeast(1)
         val row = cursor / cols
         val lastRow = ((itemCount - 1).coerceAtLeast(0)) / cols
@@ -109,12 +124,14 @@ class GridFocusCoordinator(
     fun focusFirst() = focusAt(0)
 
     /** Moves the cursor to [index], scrolling the grid there first when it is not composed. */
-    fun focusAt(index: Int) {
+    fun focusAt(index: Int, keepColumn: Boolean = false) {
         if (itemCount <= 0) return
         val target = index.coerceIn(0, itemCount - 1)
+        // A delayed vertical move to the short final row still owns its original column.
+        val sameMove = keepColumn && cursorValid && target == cursor
         cursor = target
         cursorValid = true
-        if (columns > 0) goalColumn = target % columns
+        if (!sameMove && columns > 0) goalColumn = target % columns
         pending?.cancel()
         pending = scope.launch { focusIndex(target) }
     }
@@ -162,7 +179,7 @@ fun Modifier.gridFocusItem(index: Int, coordinator: GridFocusCoordinator): Modif
     val requester = remember { FocusRequester() }
     DisposableEffect(index, coordinator) {
         coordinator.register(index, requester)
-        onDispose { coordinator.unregister(index) }
+        onDispose { coordinator.unregister(index, requester) }
     }
     val pinnable = LocalPinnableContainer.current
     var pin by remember { mutableStateOf<PinnableContainer.PinnedHandle?>(null) }

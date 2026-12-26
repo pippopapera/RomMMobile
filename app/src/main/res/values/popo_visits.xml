@@ -1,0 +1,114 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="popo_guest_ghost">Johnny Silverpaw · Engram</string>
+    <string name="popo_train_active">N-CAT en route</string>
+    <string name="popo_train_wait">N-CAT at the station</string>
+    <string name="popo_train_ride">Next stop, your console.</string>
+    <string name="popo_train_arrival">We made it, samurai!</string>
+    <string-array name="popo_johnny">
+        <item>Wake up, samurai. We’ve got a sofa to shred.</item>
+        <item>Arasaka Tower? A scratching post with an elevator.</item>
+        <item>Corpos sell extra lives. I came with seven.</item>
+        <item>Up, up, down, down… Who’s moving that string?</item>
+        <item>A chrome paw and I’m still player two?</item>
+        <item>No encore, samurai. I already knocked the mic over.</item>
+        <item>Red dot at twelve o’clock. Cover me, samurai.</item>
+        <item>Wanna be a legend? Knock that vase over.</item>
+        <item>The band broke up. I chewed the cable.</item>
+        <item>They gave me a steel arm. I can finally open the cans.</item>
+        <item>I left my mark on Night City. Four scratches on a hood.</item>
+        <item>Make some noise, samurai. If they wake up, blame the cat.</item>
+        <item>Rock is alive. It’s asleep on your keyboard.</item>
+        <item>Arasaka wants my soul. Throw in a treat and I’ll think about it.</item>
+        <item>I’ll keep the Relic. Forget the collar.</item>
+        <item>Quiet life or eternal glory? Open my dinner first.</item>
+        <item>I asked for a wall of amps. Then I climbed it.</item>
+        <item>Alt says I fear commitment. She saw the leash.</item>
+        <item>Rogue still has my shirt. And three bits of my ear.</item>
+        <item>Sound guy says the mic’s hissing. I hissed back.</item>
+    </string-array>
+    <string-array name="popo_ghost">
+        <item>I asked for a plan B. You pressed B.</item>
+        <item>I’m in your head. Move over so I can curl up.</item>
+        <item>I’ve played some real dumps. This one echoes.</item>
+        <item>I borrowed your body for an hour. The ticket’s in your name.</item>
+        <item>You heard there’s a price on your head and asked for a raise.</item>
+        <item>Am I cutting out? Hang on, I’ll stop purring.</item>
+        <item>I read your mind. No, it wasn’t lag.</item>
+        <item>Three hours picking a game. Now you’re sleepy. Bravo.</item>
+        <item>You’re evicting me with a cotton swab? Seriously?</item>
+        <item>Jump again. The Relic only saved the thud.</item>
+        <item>I lost three memories. Please sneeze again.</item>
+        <item>The Relic runs at 60 fps. Your reflexes run at twelve.</item>
+        <item>I hacked the boss. He wants to know if you need a hand.</item>
+        <item>I see what you see. At least close your eyes in the bathroom.</item>
+        <item>I scratched the disc. From the inside.</item>
+        <item>I brought my fleas with me. It was a full backup.</item>
+        <item>The Relic’s copying me onto you. Sorry about the tattoos.</item>
+        <item>Left, samurai! Your other left. Screw it, reload.</item>
+        <item>That voice that told you to jump? That was yours.</item>
+        <item>You tweaked your nose twelve times. It’s a first-person game.</item>
+        <item>I gave you my memories. Why’d you hit pause on Rogue?</item>
+        <item>Two brain cells. One’s a rental. Johnny, nice to meet you.</item>
+        <item>That’s not déjà vu. You just screwed up the same way twice.</item>
+        <item>If you die in the tutorial, what the hell do I tell Rogue?</item>
+        <item>I’m your inner demon. Quit going “pspsps” at me.</item>
+        <item>I put a cat flap in your subconscious. Opens onto a void.</item>
+        <item>Alt found me a body. It’s a Roomba.</item>
+        <item>You named the file “Johnny final 7”. Should I worry?</item>
+        <item>You dreamed you could fly. I had to walk the whole way.</item>
+        <item>I died in 2023. Judging by the fridge, so did the milk.</item>
+        <item>I relived your first kiss. What the hell were the elbows for?</item>
+        <item>Your conscience asked to speak. I told it to get lost.</item>
+        <item>I’m fading! Oh, you blinked.</item>
+        <item>I turned vibration off. Those are your hands shaking.</item>
+        <item>Volume’s already at zero. You’ll need a priest to shut me up.</item>
+        <item>You’ve got work tomorrow. Want me to wipe that memory too?</item>
+        <item>I heard you think “save”. You hit “load”.</item>
+        <item>By your third death I’d sold your playthrough as a sitcom.</item>
+        <item>Three days with the same song in your head. Learn the lyrics.</item>
+        <item>Eject Johnny? Yes? Hey, it was a question!</item>
+    </string-array>
+    <string-array name="popo_gamer">
+        <item>There’s a terrorist in my head. Guess who pays all the rent.</item>
+        <item>I owe Vik 21,000 eddies. How many mice do you reckon that is?</item>
+        <item>I kicked the laser habit. Then a sniper got me hooked again.</item>
+        <item>Double jump lets me miss the same shelf twice.</item>
+        <item>Optical camo works fine. The bell gives me away.</item>
+        <item>I planted a bug. Then I chased it for half an hour.</item>
+        <item>Judy recorded my purr. They sell it for anxiety now.</item>
+        <item>I’m sitting on a land mine. Got any plans today?</item>
+        <item>My target turned around. I pretended to lick my ass.</item>
+        <item>Dex said to dress up for the heist. I changed collars.</item>
+        <item>Trauma Team covers one life. The other six cost extra.</item>
+        <item>MaxTac blew the door off. I’d been asking to go out for hours.</item>
+        <item>I’ve been kidnapped. They serve salmon. Don’t pay the ransom.</item>
+        <item>I saved the president. “Good kitty” won’t pay my rent.</item>
+        <item>I knead with Mantis Blades. On your couch.</item>
+        <item>The mole I had to dig up was just some guy. What a letdown.</item>
+        <item>The vet scanned my chip. Apparently Johnny owns me.</item>
+        <item>I walked across the cyberdeck. Japantown’s gone dark.</item>
+        <item>I stole a Quadra. Can you reach the pedals?</item>
+        <item>Yeah, I took the Relic from Konpeki. And all the bathrobes.</item>
+        <item>My Kiroshis just identified the intruder. It’s my tail.</item>
+        <item>I put my first suppressor on the doorbell.</item>
+        <item>Three guards down. No shots fired. All allergic to cats.</item>
+        <item>Panam got a tank. I got the box it came in.</item>
+        <item>I can take Adam Smasher. You deal with the vacuum.</item>
+        <item>I’m a level 60 merc. Firemen still get me off the roof.</item>
+        <item>I had myself cloned. We’ve been hissing at each other for hours.</item>
+        <item>I asked for the usual at the Afterlife. They threw me out.</item>
+        <item>I took a hostage. He scratched my chin. We’re partners now.</item>
+        <item>I lost the NCPD. Then they shook a bag of treats.</item>
+        <item>I asked for an armored cab. They sent a cat carrier.</item>
+        <item>The netrunner’s in a coma. I unplugged his cord to play with it.</item>
+        <item>I read Arasaka’s contract. Then I buried it in kitty litter.</item>
+        <item>Delamain gave me one star. Those seats were like that already.</item>
+        <item>I’m in a Militech air vent. My head fits. My ass doesn’t.</item>
+        <item>Jackie ordered two tequilas. One for him. So was the other.</item>
+        <item>Did you just comment “sweet little baby” on my mugshot?</item>
+        <item>I got the Sandevistan for combat. I use it at the buffet.</item>
+        <item>Judy edited my getaway footage. She used the Benny Hill theme.</item>
+        <item>I let Johnny take the wheel. I woke up neutered.</item>
+    </string-array>
+</resources>

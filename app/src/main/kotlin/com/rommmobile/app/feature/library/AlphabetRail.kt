@@ -17,7 +17,10 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.text.BasicText
+import androidx.compose.material3.LocalTextStyle
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
@@ -80,9 +83,13 @@ fun AlphabetRail(
         // Keep every letter. Compact the spacing on short screens, but never shrink the
         // text to make it fit: with very little height or large fonts the rail scrolls.
         val minimumSlot = with(density) { 10.sp.toDp() } + 2.dp
+        // Spend the limited height on real destinations. Keep all indexed games reachable.
+        val visibleLetters = if (RommTheme.isPopo) remember(letters) {
+            letters.filter { it.offset != null }.ifEmpty { letters }
+        } else letters
         val preferredSlot = maxOf(14.dp, minimumSlot)
         // Use whole pixels so rounding each child cannot turn a fitting rail into an overflow.
-        val slotPx = (constraints.maxHeight / letters.size).coerceIn(
+        val slotPx = (constraints.maxHeight / visibleLetters.size).coerceIn(
             with(density) { minimumSlot.roundToPx() },
             with(density) { preferredSlot.roundToPx() },
         ).toFloat()
@@ -94,15 +101,15 @@ fun AlphabetRail(
         // last, so the letters are NOT a contiguous run of bands starting at y=0. Hit-testing as
         // if they were shifts every tap towards the previous letter.
         val heightPx = constraints.maxHeight.toFloat()
-        val gapPx = ((heightPx - slotPx * letters.size) / (letters.size + 1)).coerceAtLeast(0f)
+        val gapPx = ((heightPx - slotPx * visibleLetters.size) / (visibleLetters.size + 1)).coerceAtLeast(0f)
         val pitchPx = gapPx + slotPx
-        val scrollable = slotPx * letters.size > heightPx
+        val scrollable = slotPx * visibleLetters.size > heightPx
         val paddingPx = with(density) { 2.dp.toPx() }
         val maxPop = ((pitchPx - paddingPx) / (slotPx - paddingPx)).coerceAtLeast(1f)
 
         // L1/R1 can reach letters outside a very short viewport. Keep that selection visible.
-        LaunchedEffect(current, letters, slotPx, heightPx) {
-            val index = letters.indexOfFirst { it.label == current }
+        LaunchedEffect(current, visibleLetters, slotPx, heightPx) {
+            val index = visibleLetters.indexOfFirst { it.label == current }
             if (index >= 0 && scrollable) {
                 val top = gapPx + index * pitchPx
                 val bottom = top + slotPx
@@ -116,8 +123,8 @@ fun AlphabetRail(
         }
 
         fun letterAt(y: Float): LetterEntry? {
-            val idx = ((y + scroll.value - gapPx) / pitchPx).toInt().coerceIn(0, letters.lastIndex)
-            return letters[idx].takeIf { it.offset != null }
+            val idx = ((y + scroll.value - gapPx) / pitchPx).toInt().coerceIn(0, visibleLetters.lastIndex)
+            return visibleLetters[idx].takeIf { it.offset != null }
         }
 
         CompositionLocalProvider(LocalViewConfiguration provides railViewConfiguration) {
@@ -128,10 +135,10 @@ fun AlphabetRail(
                 .focusGroup()
                 .onFocusChanged { railFocused = it.hasFocus }
                 .background(if (railFocused) colors.surface else colors.background)
-                .pointerInput(letters, slotPx, heightPx) {
+                .pointerInput(visibleLetters, slotPx, heightPx) {
                     detectTapGestures { pos -> letterAt(pos.y)?.let { jump(it); release() } }
                 }
-                .pointerInput(letters, slotPx, heightPx, scrollable) {
+                .pointerInput(visibleLetters, slotPx, heightPx, scrollable) {
                     // In the overflow fallback a swipe reveals more letters; tapping still jumps.
                     if (scrollable) return@pointerInput
                     detectDragGestures(
@@ -152,49 +159,78 @@ fun AlphabetRail(
             verticalArrangement = Arrangement.SpaceEvenly,
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
-            letters.forEach { entry ->
-                val enabled = entry.offset != null
-                val isCurrent = enabled && entry.label == current
-                var focused by remember { mutableStateOf(false) }
-                // Same language as a focused card: the letter you are on grows. Colour alone is
-                // easy to miss on a small rail at arm's length.
-                val pop by animateFloatAsState(
-                    // Dense rails keep the colour/bold highlight without covering neighbours.
-                    targetValue = minOf(if (isCurrent) 1.5f else if (focused) 1.25f else 1f, maxPop),
-                    animationSpec = tween(durationMillis = 120),
-                    label = "letterPop",
+            val activate = remember { { entry: LetterEntry -> jump(entry); release() } }
+            // All letters use the same three styles. Merge the current Material
+            // defaults once, preserving BasicText layout and accessibility.
+            val base = LocalTextStyle.current
+            val selectedColor = MaterialTheme.colorScheme.onPrimary
+            val styles = remember(base, selectedColor, colors.onSurface) {
+                val normal = base.merge(
+                    color = colors.onSurface, fontSize = 10.sp, lineHeight = 10.sp,
+                    fontWeight = FontWeight.Medium,
                 )
-                Box(
-                    Modifier
-                        .graphicsLayer { scaleX = pop; scaleY = pop }
-                        .height(slot)
-                        .padding(vertical = 1.dp)
-                        .fillMaxWidth(0.85f)
-                        .clip(PillShape)
-                        .onFocusChanged { focused = it.isFocused }
-                        .background(
-                            when {
-                                isCurrent -> colors.primary
-                                focused -> colors.primaryLighten.copy(alpha = 0.35f)
-                                else -> androidx.compose.ui.graphics.Color.Transparent
-                            }
-                        )
-                        .alpha(if (enabled) 1f else 0.3f)
-                        .then(if (enabled) Modifier.clickable { jump(entry); release() } else Modifier),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Text(
-                        entry.label,
-                        fontSize = 10.sp,
-                        lineHeight = 10.sp,
-                        fontWeight = if (isCurrent || focused) FontWeight.Bold else FontWeight.Medium,
-                        color = if (isCurrent) colors.white else colors.onSurface,
-                        maxLines = 1,
-                    )
-                }
+                val focused = normal.merge(fontWeight = FontWeight.Bold)
+                RailStyles(normal, focused, focused.merge(color = selectedColor))
+            }
+            visibleLetters.forEach { entry ->
+                RailLetter(entry, entry.offset != null && entry.label == current, slot, maxPop, styles, activate)
             }
         }
         }
+    }
+}
+
+private class RailStyles(val normal: TextStyle, val focused: TextStyle, val selected: TextStyle)
+
+// Scrolling usually changes just two letters. Leave the other focus and animation nodes alone.
+@Composable
+private fun RailLetter(
+    entry: LetterEntry,
+    isCurrent: Boolean,
+    slot: Dp,
+    maxPop: Float,
+    styles: RailStyles,
+    onActivate: (LetterEntry) -> Unit,
+) {
+    val colors = RommTheme.colors
+    val enabled = entry.offset != null
+    var focused by remember { mutableStateOf(false) }
+    // Same language as a focused card: the letter you are on grows. Colour alone is
+    // easy to miss on a small rail at arm's length.
+    val pop by animateFloatAsState(
+        // Dense rails keep the colour/bold highlight without covering neighbours.
+        targetValue = minOf(if (isCurrent) 1.5f else if (focused) 1.25f else 1f, maxPop),
+        animationSpec = tween(durationMillis = 120),
+        label = "letterPop",
+    )
+    Box(
+        Modifier
+            .graphicsLayer { scaleX = pop; scaleY = pop }
+            .height(slot)
+            .padding(vertical = 1.dp)
+            .fillMaxWidth(0.85f)
+            .clip(if (RommTheme.isPopo) androidx.compose.material3.MaterialTheme.shapes.small else PillShape)
+            .onFocusChanged { focused = it.isFocused }
+            .background(
+                when {
+                    isCurrent -> colors.primary
+                    focused -> colors.primaryLighten.copy(alpha = 0.35f)
+                    else -> androidx.compose.ui.graphics.Color.Transparent
+                }
+            )
+            .alpha(if (enabled) 1f else 0.3f)
+            .then(if (enabled) Modifier.clickable { onActivate(entry) } else Modifier),
+        contentAlignment = Alignment.Center,
+    ) {
+        BasicText(
+            entry.label,
+            style = when {
+                isCurrent -> styles.selected
+                focused -> styles.focused
+                else -> styles.normal
+            },
+            maxLines = 1,
+        )
     }
 }
 
@@ -205,7 +241,7 @@ fun JumpLabel(label: String?, modifier: Modifier = Modifier) {
     val colors = RommTheme.colors
     Box(
         modifier
-            .background(colors.toplayer.copy(alpha = 0.92f), CircleShape)
+            .background(colors.toplayer.copy(alpha = 0.92f), if (RommTheme.isPopo) androidx.compose.material3.MaterialTheme.shapes.large else CircleShape)
             .padding(horizontal = 22.dp, vertical = 12.dp),
         contentAlignment = Alignment.Center,
     ) {

@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
@@ -71,6 +72,7 @@ import com.rommmobile.app.core.network.ServerStore
 import com.rommmobile.app.data.db.CollectionKind
 import com.rommmobile.app.data.repo.Collection
 import com.rommmobile.app.data.repo.CollectionRepository
+import com.rommmobile.app.feature.platforms.RecordPlatformCursor
 import com.rommmobile.app.feature.main.LibraryRoute
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -107,9 +109,11 @@ class CollectionsViewModel @Inject constructor(
     val error: StateFlow<ApiException?> = _error.asStateFlow()
     private val _loaded = MutableStateFlow(setOf<CollectionKind>())
 
-    val items: StateFlow<List<Collection>?> = combine(_tab.flatMapLatest { t -> repo.observe(t.kind).map { l -> t to l } }, _loaded) { (t, list), loaded ->
-        val filtered = if (t.virtualType != null) list.filter { it.virtualType == t.virtualType } else list
-        if (filtered.isEmpty() && t.kind !in loaded) null else filtered
+    val items: StateFlow<List<Collection>?> = combine(
+        _tab.flatMapLatest { t -> repo.observe(t.kind, t.virtualType).map { list -> t.kind to list } },
+        _loaded,
+    ) { (kind, list), loaded ->
+        if (list.isEmpty() && kind !in loaded) null else list
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
 
     init { refresh(CollectionTab.USER) }
@@ -139,7 +143,7 @@ fun CollectionsScreen(onOpenLibrary: (LibraryRoute) -> Unit) {
     val colors = RommTheme.colors
 
     Column(Modifier.fillMaxSize()) {
-        RommTopBar(title = stringResource(R.string.section_collections))
+        RommTopBar(title = stringResource(R.string.section_collections), district = R.drawable.popo_alley)
         Row(
             Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).focusGroup().padding(horizontal = layout.padding, vertical = 6.dp),
             horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -149,10 +153,10 @@ fun CollectionsScreen(onOpenLibrary: (LibraryRoute) -> Unit) {
                 Text(
                     stringResource(t.labelRes),
                     style = MaterialTheme.typography.labelLarge,
-                    color = if (selected) colors.white else colors.onSurface,
+                    color = if (selected) androidx.compose.material3.MaterialTheme.colorScheme.onPrimary else colors.onSurface,
                     modifier = Modifier
-                        .gamepadFocusRing(PillShape)
-                        .clip(PillShape)
+                        .gamepadFocusRing(if (RommTheme.isPopo) androidx.compose.material3.MaterialTheme.shapes.small else PillShape)
+                        .clip(if (RommTheme.isPopo) androidx.compose.material3.MaterialTheme.shapes.small else PillShape)
                         .background(if (selected) colors.primary else colors.surface)
                         .clickable { vm.select(t) }
                         .padding(horizontal = 14.dp, vertical = 6.dp),
@@ -165,7 +169,16 @@ fun CollectionsScreen(onOpenLibrary: (LibraryRoute) -> Unit) {
             list == null -> GridSkeleton()
             list.isEmpty() -> EmptyState(Icons.Rounded.Collections, stringResource(R.string.coll_empty))
             else -> BoxWithConstraints(Modifier.fillMaxSize()) {
-                val columns = (maxWidth / (layout.coverMinCell + 24.dp)).toInt().coerceIn(2, layout.maxColumns)
+                val original = (maxWidth / (layout.coverMinCell + 24.dp)).toInt().coerceIn(2, layout.maxColumns)
+                val popo = RommTheme.isPopo
+                val short = popo && maxHeight < 202.dp
+                val inset = if (short) 4.dp else layout.padding
+                val labelHeight = (if (short) 57.dp else 69.dp) * layout.fontScale.coerceAtLeast(1f)
+                val twoRows = popo && maxWidth < 430.dp && maxHeight >= 340.dp && layout.fontScale <= 1.05f
+                val available = if (twoRows) (maxHeight - inset*2 - layout.gap) / 2 else maxHeight - inset*2
+                val artwork = if (popo) (available - labelHeight).coerceAtLeast(48.dp) else androidx.compose.ui.unit.Dp.Infinity
+                val columns = if (popo) kotlin.math.ceil((maxWidth - layout.padding*2 + layout.gap) /
+                    (artwork.coerceAtLeast(100.dp) + layout.gap)).toInt().coerceIn(original, layout.maxColumns) else original
                 val state = rememberLazyGridState()
                 val gridFocus = rememberGridFocusCoordinator(state)
                 val hasGamepad by rememberHasGamepad()
@@ -184,18 +197,18 @@ fun CollectionsScreen(onOpenLibrary: (LibraryRoute) -> Unit) {
                     if (hasGamepad) gridFocus.focusAt(target) else if (target > 0) state.scrollToItem(target)
                     restored = true
                 }
-                LaunchedEffect(gridFocus.cursor) { if (restored) lastFocused = gridFocus.cursor }
+                RecordPlatformCursor(gridFocus) { if (restored) lastFocused = it }
                 CompositionLocalProvider(LocalBringIntoViewSpec provides GridBringIntoViewSpec) {
                     LazyVerticalGrid(
                         columns = GridCells.Fixed(columns),
                         state = state,
-                        contentPadding = PaddingValues(layout.padding),
+                        contentPadding = PaddingValues(horizontal = layout.padding, vertical = inset),
                         horizontalArrangement = Arrangement.spacedBy(layout.gap),
                         verticalArrangement = Arrangement.spacedBy(layout.gap),
                         modifier = Modifier.fillMaxSize().focusGroup().gridDpadNavigation(gridFocus).rightStickScroll(state),
                     ) {
                         itemsIndexed(list, key = { _, it -> it.key }) { index, c ->
-                            CollectionCard(c, base, modifier = Modifier.gridFocusItem(index, gridFocus)) {
+                            CollectionCard(c, base, artwork, short, modifier = Modifier.gridFocusItem(index, gridFocus)) {
                                 onOpenLibrary(LibraryRoute.collection(c.toSource(), c.name))
                             }
                         }
@@ -207,7 +220,7 @@ fun CollectionsScreen(onOpenLibrary: (LibraryRoute) -> Unit) {
 }
 
 @Composable
-private fun CollectionCard(c: Collection, base: String?, modifier: Modifier = Modifier, onClick: () -> Unit) {
+private fun CollectionCard(c: Collection, base: String?, artwork: androidx.compose.ui.unit.Dp, short: Boolean, modifier: Modifier = Modifier, onClick: () -> Unit) {
     val colors = RommTheme.colors
     val shape = MaterialTheme.shapes.large
     val covers = remember(c, base) { c.coverUrls(base) }
@@ -218,18 +231,20 @@ private fun CollectionCard(c: Collection, base: String?, modifier: Modifier = Mo
             .background(colors.surface)
             .clickable(onClick = onClick),
     ) {
-        Box(Modifier.fillMaxWidth().aspectRatio(1f).clip(shape)) {
-            when {
-                covers.size >= 4 -> Column(Modifier.fillMaxSize()) {
-                    Row(Modifier.weight(1f)) { CoverImage(covers[0], null, Modifier.weight(1f).fillMaxSize(), shape = androidx.compose.ui.graphics.RectangleShape); CoverImage(covers[1], null, Modifier.weight(1f).fillMaxSize(), shape = androidx.compose.ui.graphics.RectangleShape) }
-                    Row(Modifier.weight(1f)) { CoverImage(covers[2], null, Modifier.weight(1f).fillMaxSize(), shape = androidx.compose.ui.graphics.RectangleShape); CoverImage(covers[3], null, Modifier.weight(1f).fillMaxSize(), shape = androidx.compose.ui.graphics.RectangleShape) }
+        Box(Modifier.align(Alignment.CenterHorizontally).widthIn(max = artwork)) {
+            Box(Modifier.fillMaxWidth().aspectRatio(1f).clip(shape)) {
+                when {
+                    covers.size >= 4 -> Column(Modifier.fillMaxSize()) {
+                        Row(Modifier.weight(1f)) { CoverImage(covers[0], null, Modifier.weight(1f).fillMaxSize(), shape = androidx.compose.ui.graphics.RectangleShape); CoverImage(covers[1], null, Modifier.weight(1f).fillMaxSize(), shape = androidx.compose.ui.graphics.RectangleShape) }
+                        Row(Modifier.weight(1f)) { CoverImage(covers[2], null, Modifier.weight(1f).fillMaxSize(), shape = androidx.compose.ui.graphics.RectangleShape); CoverImage(covers[3], null, Modifier.weight(1f).fillMaxSize(), shape = androidx.compose.ui.graphics.RectangleShape) }
+                    }
+                    covers.isNotEmpty() -> CoverImage(covers[0], null, Modifier.fillMaxSize(), shape = androidx.compose.ui.graphics.RectangleShape)
+                    else -> CoverImage(null, null, Modifier.fillMaxSize(), shape = androidx.compose.ui.graphics.RectangleShape)
                 }
-                covers.isNotEmpty() -> CoverImage(covers[0], null, Modifier.fillMaxSize(), shape = androidx.compose.ui.graphics.RectangleShape)
-                else -> CoverImage(null, null, Modifier.fillMaxSize(), shape = androidx.compose.ui.graphics.RectangleShape)
+                StatusPill(c.romCount.toString(), colors.primaryDarken, modifier = Modifier.align(Alignment.TopEnd).padding(6.dp))
             }
-            StatusPill(c.romCount.toString(), colors.primaryDarken, modifier = Modifier.align(Alignment.TopEnd).padding(6.dp))
         }
-        Column(Modifier.padding(8.dp)) {
+        Column(Modifier.padding(horizontal = 8.dp, vertical = if (short) 4.dp else 8.dp)) {
             Text(c.name, style = MaterialTheme.typography.bodyMedium, maxLines = 2, minLines = 2, overflow = TextOverflow.Ellipsis)
             if (!c.description.isNullOrBlank()) {
                 Spacer(Modifier.height(2.dp))

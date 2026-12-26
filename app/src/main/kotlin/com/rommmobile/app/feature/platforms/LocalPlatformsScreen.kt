@@ -18,6 +18,8 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.input.InputMode
+import androidx.compose.ui.platform.LocalInputModeManager
 import androidx.compose.ui.res.stringResource
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.ViewModel
@@ -27,7 +29,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.Icon
+import com.rommmobile.app.core.design.RommIcon as Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.ui.unit.dp
 import com.rommmobile.app.core.design.gamepadFocusRing
@@ -97,11 +99,12 @@ fun LocalPlatformsScreen(appVm: AppViewModel, onOpenLibrary: (LibraryRoute) -> U
     val layout = RommTheme.layout
     val state = rememberLazyGridState()
     val gridFocus = rememberGridFocusCoordinator(state)
+    val inputMode = LocalInputModeManager.current
     val hasGamepad by rememberHasGamepad()
 
     Column(Modifier.fillMaxSize()) {
         RommTopBar(
-            title = stringResource(R.string.section_local),
+            title = stringResource(R.string.section_local), district = R.drawable.popo_sunset,
             subtitle = if (items.isEmpty()) null else stringResource(
                 R.string.local_total,
                 items.sumOf { it.count },
@@ -124,7 +127,16 @@ fun LocalPlatformsScreen(appVm: AppViewModel, onOpenLibrary: (LibraryRoute) -> U
             EmptyState(Icons.Rounded.SdStorage, stringResource(R.string.local_empty), subtitle = stringResource(R.string.local_section_hint))
         } else {
             BoxWithConstraints(Modifier.fillMaxSize()) {
-                val columns = (maxWidth / layout.platformMinCell).toInt().coerceIn(2, layout.maxColumns)
+                val normal = (maxWidth / layout.platformMinCell).toInt().coerceIn(2, layout.maxColumns)
+                val adapt = RommTheme.isPopo && layout.fontScale <= 1.1f
+                val rows = when { maxHeight >= 424.dp -> 3; maxHeight >= 270.dp -> 2; else -> 1 }
+                val slots = (items.size + rows - 1) / rows
+                val columns = if (adapt && slots == normal + 1 && slots <= layout.maxColumns &&
+                    maxWidth / slots >= 121.dp) slots else normal
+                val inset = if (adapt) 6.dp else layout.padding
+                val cellWidth = (maxWidth - layout.padding*2 - layout.gap*(columns-1)) / columns
+                val cellHeight = (maxHeight - inset*2 - layout.gap*(rows-1) - 3.dp) / rows
+                val imageSide = if (adapt) minOf(cellWidth*.78f, cellHeight-68.dp, 104.dp).coerceAtLeast(48.dp) else null
                 LaunchedEffect(columns, items.size) {
                     gridFocus.columns = columns
                     gridFocus.itemCount = items.size
@@ -138,15 +150,18 @@ fun LocalPlatformsScreen(appVm: AppViewModel, onOpenLibrary: (LibraryRoute) -> U
                     if (items.isEmpty()) return@LaunchedEffect
                     val target = lastFocused.coerceIn(0, items.lastIndex)
                     delay(80)
-                    if (hasGamepad) gridFocus.focusAt(target) else if (target > 0) state.scrollToItem(target)
+                    if (hasGamepad) {
+                        inputMode.requestInputMode(InputMode.Keyboard)
+                        gridFocus.focusAt(target)
+                    } else if (target > 0) state.scrollToItem(target)
                     restored = true
                 }
-                LaunchedEffect(gridFocus.cursor) { if (restored) lastFocused = gridFocus.cursor }
+                RecordPlatformCursor(gridFocus) { if (restored) lastFocused = it }
                 CompositionLocalProvider(LocalBringIntoViewSpec provides GridBringIntoViewSpec) {
                     LazyVerticalGrid(
                         columns = GridCells.Fixed(columns),
                         state = state,
-                        contentPadding = PaddingValues(layout.padding),
+                        contentPadding = PaddingValues(horizontal = layout.padding, vertical = inset),
                         horizontalArrangement = Arrangement.spacedBy(layout.gap),
                         verticalArrangement = Arrangement.spacedBy(layout.gap),
                         modifier = Modifier.fillMaxSize().focusGroup().gridDpadNavigation(gridFocus).rightStickScroll(state),
@@ -156,7 +171,9 @@ fun LocalPlatformsScreen(appVm: AppViewModel, onOpenLibrary: (LibraryRoute) -> U
                                 // Counts and size describe what is HERE, not what the server holds.
                                 platform = item.platform.copy(romCount = item.count, sizeBytes = item.bytes),
                                 base = base,
+                                imageSide = imageSide,
                                 onClick = {
+                                    lastFocused = index
                                     onOpenLibrary(
                                         LibraryRoute.platform(item.platform.id, item.platform.slug, item.platform.name)
                                             .copy(onlyPresent = true)

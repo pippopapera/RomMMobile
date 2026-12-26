@@ -1,0 +1,18 @@
+<resources>
+    <string name="deck_hide">Hide keyboard</string>
+    <string name="deck_caps_lock">Caps Lock</string>
+    <string name="deck_delete">Backspace</string>
+    <string name="deck_space">Space</string>
+    <string name="deck_question">What are we playing?</string>
+    <string name="deck_hint">Type at least two characters.</string>
+    <string name="deck_more">One more character…</string>
+    <string name="deck_numbers">Numbers and symbols</string>
+    <string name="deck_letters">Letters</string>
+    <string name="deck_symbols">More symbols</string>
+    <string name="deck_left">Move cursor left</string>
+    <string name="deck_right">Move cursor right</string>
+    <string name="deck_all">Select all</string>
+    <string name="deck_paste">Paste</string>
+    <string name="deck_edit">Edit</string>
+    <string name="deck_all_short">All</string>
+</resources>

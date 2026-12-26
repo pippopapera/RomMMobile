@@ -13,6 +13,8 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.ui.unit.Dp
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Check
@@ -21,7 +23,7 @@ import androidx.compose.material.icons.rounded.ErrorOutline
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.Schedule
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.Icon
+import com.rommmobile.app.core.design.RommIcon as Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -33,6 +35,7 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.text.TextStyle
@@ -51,6 +54,7 @@ import com.rommmobile.app.core.util.Format
 import com.rommmobile.app.data.db.DownloadState
 import com.rommmobile.app.data.repo.Rom
 import com.rommmobile.app.feature.downloads.engine.DownloadProgress
+import com.rommmobile.app.feature.platforms.PopoMachine
 
 /** Per-item status derived once per recomposition of the parent; cheap to compare. */
 @Immutable
@@ -73,6 +77,7 @@ fun GameCard(
     largeCover: Boolean = false,
     selecting: Boolean = false,
     selected: Boolean = false,
+    maxArtWidth: Dp = Dp.Infinity,
 ) {
     val shape = MaterialTheme.shapes.medium
     // RomM generates the "small" cover at a fifth of the original, around 162x216 px. Stretched
@@ -83,32 +88,43 @@ fun GameCard(
         modifier
             .gamepadFocus(shape, onFocused = { if (it) onFocused(rom) })
             .clip(shape)
+            .then(if (RommTheme.isPopo) Modifier.background(RommTheme.colors.surface) else Modifier)
             .combinedClickable(onClick = onClick, onLongClick = onLongClick)
             .padding(2.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-        Box(Modifier.fillMaxWidth().aspectRatio(COVER_RATIO)) {
-            CoverImage(url = coverUrl, contentDescription = rom.name, modifier = Modifier.fillMaxSize(), shape = shape)
-            rom.regionBadge?.let { Badge(it, Modifier.align(Alignment.TopStart).padding(4.dp)) }
-            if (showPlatform) {
-                Box(Modifier.align(Alignment.TopEnd).padding(4.dp).size(22.dp).background(RommTheme.colors.translucent, CircleShape), contentAlignment = Alignment.Center) {
-                    PlatformIcon(platformIconUrl, size = 16.dp)
+        // The title retains the full cell width even when height limits the artwork.
+        Box(Modifier.widthIn(max = maxArtWidth)) {
+            Box(Modifier.fillMaxWidth().aspectRatio(COVER_RATIO)) {
+                CoverImage(url = coverUrl, contentDescription = rom.name, modifier = Modifier.fillMaxSize(), shape = shape)
+                // The selection mark and platform icon take precedence on small covers.
+                if ((!selecting && !showPlatform) || maxArtWidth >= 72.dp * RommTheme.layout.fontScale) {
+                    rom.regionBadge?.let { Badge(it, Modifier.align(Alignment.TopStart).padding(4.dp)) }
                 }
-            }
-            if (rom.siblingCount > 0) {
-                Badge("${rom.siblingCount + 1}", Modifier.align(Alignment.BottomEnd).padding(4.dp))
-            }
-            StatusOverlay(status, Modifier.align(Alignment.Center), presentAlign = Alignment.BottomStart, boxModifier = Modifier.matchParentSize())
-            // Only while selecting, and only top-right: every other corner already carries
-            // something (region, platform, sibling count, the presence tick).
-            if (selecting) {
-                val colors = RommTheme.colors
-                Box(
-                    Modifier.align(Alignment.TopEnd).padding(4.dp).size(22.dp)
-                        .background(if (selected) colors.primary else colors.translucent, CircleShape),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    if (selected) Icon(Icons.Rounded.Check, null, tint = Color.White, modifier = Modifier.size(15.dp))
+                if (showPlatform) {
+                    Box(Modifier.align(Alignment.TopEnd).padding(4.dp).size(22.dp).background(RommTheme.colors.translucent, CircleShape), contentAlignment = Alignment.Center) {
+                        // Smaller than the 48-pixel grid: filter it, or whole rows of pixels would vanish.
+                        if (RommTheme.isPopo) PopoMachine(rom.platformSlug, rom.platformSlug, Modifier.size(16.dp), FilterQuality.Medium)
+                        else PlatformIcon(platformIconUrl, size = 16.dp)
+                    }
+                }
+                if (rom.siblingCount > 0) {
+                    Badge("${rom.siblingCount + 1}", Modifier.align(Alignment.BottomEnd).padding(4.dp))
+                }
+                // Do not show both a presence tick and a selection tick on one cover.
+                val overlay = if (selecting && RommTheme.isPopo) status.copy(present = false) else status
+                StatusOverlay(overlay, Modifier.align(Alignment.Center), presentAlign = Alignment.BottomStart, boxModifier = Modifier.matchParentSize())
+                // Only while selecting, and only top-right: every other corner already carries
+                // something (region, platform, sibling count, the presence tick).
+                if (selecting) {
+                    val colors = RommTheme.colors
+                    Box(
+                        Modifier.align(Alignment.TopEnd).padding(4.dp).size(22.dp)
+                            .background(if (selected) colors.primary else colors.translucent, CircleShape),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        if (selected) Icon(Icons.Rounded.Check, null, tint = if(RommTheme.isPopo) colors.background else Color.White, modifier = Modifier.size(15.dp))
+                    }
                 }
             }
         }
@@ -152,7 +168,7 @@ private fun StatusOverlay(status: ItemStatus, modifier: Modifier, presentAlign: 
                 Box(
                     Modifier.align(presentAlign).padding(4.dp).size(20.dp).background(colors.green, CircleShape),
                     contentAlignment = Alignment.Center,
-                ) { Icon(Icons.Rounded.Check, null, tint = Color.White, modifier = Modifier.size(14.dp)) }
+                ) { Icon(Icons.Rounded.Check, null, tint = if(RommTheme.isPopo) colors.background else Color.White, modifier = Modifier.size(14.dp)) }
             }
         }
     }
@@ -180,6 +196,8 @@ fun GameRow(
     modifier: Modifier = Modifier,
     selecting: Boolean = false,
     selected: Boolean = false,
+    compact: Boolean = false,
+    rowHeight: Dp? = null,
 ) {
     val colors = RommTheme.colors
     val layout = RommTheme.layout
@@ -192,7 +210,7 @@ fun GameRow(
             .clip(shape)
             .combinedClickable(onClick = onClick, onLongClick = onLongClick)
             .padding(horizontal = 6.dp, vertical = 2.dp)
-            .height(layout.listRowHeight - 4.dp),
+            .height((rowHeight ?: if (compact && layout.fontScale <= 1.1f) 48.dp else layout.listRowHeight) - 4.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         CoverImage(rom.coverSmall, rom.name, Modifier.width(40.dp).fillMaxSize(), shape = MaterialTheme.shapes.small)
@@ -215,7 +233,7 @@ fun GameRow(
                 Modifier.size(24.dp).background(if (selected) colors.primary else colors.toplayer, CircleShape),
                 contentAlignment = Alignment.Center,
             ) {
-                if (selected) Icon(Icons.Rounded.Check, null, tint = Color.White, modifier = Modifier.size(16.dp))
+                if (selected) Icon(Icons.Rounded.Check, null, tint = if(RommTheme.isPopo) colors.background else Color.White, modifier = Modifier.size(16.dp))
             }
         } else {
             RowStatus(status)
@@ -243,9 +261,9 @@ private fun RowStatus(status: ItemStatus) {
 }
 
 @Composable
-fun GameRowSkeleton(modifier: Modifier = Modifier) {
+fun GameRowSkeleton(modifier: Modifier = Modifier, rowHeight: Dp? = null) {
     val layout = RommTheme.layout
-    Row(modifier.fillMaxWidth().padding(horizontal = 6.dp, vertical = 2.dp).height(layout.listRowHeight - 4.dp), verticalAlignment = Alignment.CenterVertically) {
+    Row(modifier.fillMaxWidth().padding(horizontal = 6.dp, vertical = 2.dp).height((rowHeight ?: layout.listRowHeight) - 4.dp), verticalAlignment = Alignment.CenterVertically) {
         Skeleton(Modifier.width(40.dp).fillMaxSize(), shape = MaterialTheme.shapes.small)
         Spacer(Modifier.width(10.dp))
         Column(Modifier.weight(1f)) {

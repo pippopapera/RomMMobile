@@ -41,7 +41,7 @@ data class RommColors(
     fun toColorScheme(): ColorScheme = if (isDark) {
         darkColorScheme(
             primary = primary,
-            onPrimary = white,
+            onPrimary = if (this === PopoPalette) background else white,
             primaryContainer = primaryDarken,
             onPrimaryContainer = secondaryLighten,
             inversePrimary = primaryLighten,
@@ -70,7 +70,7 @@ data class RommColors(
             inverseSurface = white,
             inverseOnSurface = background,
             error = red,
-            onError = white,
+            onError = if (this === PopoPalette) background else white,
             errorContainer = red.copy(alpha = 0.25f),
             onErrorContainer = Color(0xFFFFB4AB),
             outline = gray,

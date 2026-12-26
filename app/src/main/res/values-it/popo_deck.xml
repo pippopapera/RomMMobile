@@ -1,0 +1,18 @@
+<resources>
+    <string name="deck_hide">Nascondi tastiera</string>
+    <string name="deck_caps_lock">Blocco maiuscole</string>
+    <string name="deck_delete">Cancella un carattere</string>
+    <string name="deck_space">Spazio</string>
+    <string name="deck_question">Che gioco cerchiamo?</string>
+    <string name="deck_hint">Scrivi almeno due caratteri.</string>
+    <string name="deck_more">Ancora un carattere…</string>
+    <string name="deck_numbers">Numeri e simboli</string>
+    <string name="deck_letters">Lettere</string>
+    <string name="deck_symbols">Altri simboli</string>
+    <string name="deck_left">Sposta il cursore a sinistra</string>
+    <string name="deck_right">Sposta il cursore a destra</string>
+    <string name="deck_all">Seleziona tutto</string>
+    <string name="deck_paste">Incolla</string>
+    <string name="deck_edit">Modifica</string>
+    <string name="deck_all_short">Tutto</string>
+</resources>

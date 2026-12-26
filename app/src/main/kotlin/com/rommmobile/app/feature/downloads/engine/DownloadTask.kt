@@ -12,11 +12,13 @@ import com.rommmobile.app.data.db.DownloadDao
 import com.rommmobile.app.data.db.DownloadEntity
 import com.rommmobile.app.data.db.DownloadKind
 import com.rommmobile.app.data.db.DownloadState
+import com.rommmobile.app.data.db.ReplacementTicket
 import com.rommmobile.app.data.mapping.MappingRepository
 import com.rommmobile.app.data.repo.LocalLibraryRepository
 import com.rommmobile.app.data.repo.Rom
 import com.rommmobile.app.data.repo.RomDownloadContext
 import com.rommmobile.app.data.repo.RomReplacement
+import com.rommmobile.app.data.repo.isFirmwareFileName
 import com.rommmobile.app.data.repo.permits
 import kotlinx.serialization.json.Json
 import kotlinx.coroutines.CancellationException
@@ -33,9 +35,20 @@ import java.io.InterruptedIOException
 import java.net.SocketException
 import java.net.SocketTimeoutException
 import java.net.UnknownHostException
+import java.nio.file.FileAlreadyExistsException
 import java.security.MessageDigest
 import java.util.zip.CRC32
 import kotlin.coroutines.coroutineContext
+
+/** Only relative ROM destinations can be looked up through the local game library. */
+internal val DownloadEntity.isLocalGame: Boolean
+    get() = kind == DownloadKind.ROM && !targetRelDir.startsWith("abs:")
+
+internal fun firmwareDestinationConflict(entity: DownloadEntity, gateway: FileGateway): TaskOutcome.Failed? {
+    if (gateway !is DirectFileGateway || !entity.targetRelDir.startsWith("abs:") || !isFirmwareFileName(entity.fileName))
+        return TaskOutcome.Failed("no_root", retryable = false)
+    return if (gateway.exists("", entity.fileName)) TaskOutcome.Failed("name_taken", retryable = false) else null
+}
 
 /**
  * One download from first byte to a file the frontend can see:
@@ -62,7 +75,7 @@ class DownloadTask(
      */
     @Volatile private var stopReason: DownloadState? = null
 
-    private var call: Call? = null
+    @Volatile private var call: Call? = null
 
     /** Abort this task; [run] returns the matching outcome instead of throwing. */
     fun requestStop(reason: DownloadState) {
@@ -72,6 +85,7 @@ class DownloadTask(
 
     private fun stopOutcome(part: File, reason: DownloadState): TaskOutcome = when (reason) {
         DownloadState.PAUSED -> TaskOutcome.Paused
+        DownloadState.PENDING -> TaskOutcome.Interrupted
         DownloadState.CANCELLED -> { part.delete(); TaskOutcome.Cancelled }
         else -> TaskOutcome.Deferred
     }
@@ -79,9 +93,12 @@ class DownloadTask(
     suspend fun run(initial: DownloadEntity): TaskOutcome = withContext(Dispatchers.IO) {
         var entity = initial
         val part = partFile(entity.id)
+        var writingPart = false
         try {
+            stopReason?.let { return@withContext stopOutcome(part, it) }
             val gateway = gatewayFor(entity) ?: return@withContext TaskOutcome.Failed("no_root", retryable = false)
             destinationConflict(entity, gateway)?.let { return@withContext it }
+            stopReason?.let { return@withContext stopOutcome(part, it) }
             dao.setState(entity.id, DownloadState.DOWNLOADING)
             publish(DownloadProgress(entity.id, entity.downloadedBytes, entity.totalBytes, 0, DownloadState.DOWNLOADING))
 
@@ -90,7 +107,14 @@ class DownloadTask(
             if (existing > 0 && entity.downloadedBytes == 0L) { part.delete(); existing = 0 }
 
             val hasher = Hasher.forEntity(entity)
-            if (existing > 0 && hasher != null) hasher.feedFile(part)
+            if (existing > 0 && hasher != null) {
+                val taskContext = coroutineContext
+                hasher.feedFile(part) {
+                    taskContext.ensureActive()
+                    stopReason != null
+                }
+                stopReason?.let { return@withContext stopOutcome(part, it) }
+            }
 
             // ---- request ----
             // Queue entries store a relative path; the host is whichever endpoint is active now.
@@ -99,13 +123,21 @@ class DownloadTask(
                 UrlNormalizer.join(base, entity.url)
             }
             val reqBuilder = Request.Builder().url(absoluteUrl).get()
-            if (existing > 0) reqBuilder.header("Range", "bytes=$existing-")
+            val validator = ResumeValidator(part, absoluteUrl, hasher != null)
+            existing = validator.configure(reqBuilder, existing)
             val c = client.newCall(reqBuilder.build()).also { call = it }
+            stopReason?.let { return@withContext stopOutcome(part, it) }
             val response = c.execute()
             response.use { r ->
                 val body = r.body
+                stopReason?.let { return@withContext stopOutcome(part, it) }
                 checkContentType(r.code, r.header("Content-Type"), entity.kind, entity.fileName)
-                val range = when (r.code) {
+                // Never append encoded bytes to an earlier transparently decoded response.
+                val tag = r.header("ETag").takeIf {
+                    val encoding = r.networkResponse?.header("Content-Encoding") ?: r.header("Content-Encoding")
+                    encoding == null || encoding.equals("identity", ignoreCase = true)
+                }
+                val range = if (!validator.matches(r.code, tag, r.header("Content-Encoding"))) ResumeRange.Reset else when (r.code) {
                     200, 206, 416 -> resumeRange(r.code, existing, r.header("Content-Range"), body.contentLength())
                     401, 403 -> return@withContext TaskOutcome.Failed("http_${r.code}", retryable = false)
                     404 -> return@withContext TaskOutcome.Failed("http_404", retryable = false)
@@ -130,6 +162,7 @@ class DownloadTask(
                 // the expected size would reject every complete multi-disc download.
                 val declaredTotal = range.total
                 val total = declaredTotal ?: entity.totalBytes
+                if (range.append) part.checkPartLength(existing)
                 // The queue already has the destination name, including the correct extension.
                 // Content-Disposition may contain only a display title, even on a resumed request.
                 if (total > 0) dao.setProgress(entity.id, existing, total)
@@ -139,12 +172,10 @@ class DownloadTask(
                 // Two volumes matter: the destination, and the internal cache where the .part
                 // is written (they are different devices whenever the ROM folder is on SD).
                 if (total > 0) {
-                    val pending = total - existing
-                    val free = gateway.freeSpaceBytes()
-                    val need = pending * (if (entity.extract) 2.5 else 1.05) + 32L * 1024 * 1024
-                    if (free in 0 until need.toLong()) return@withContext TaskOutcome.Failed("no_space", retryable = false)
                     val cacheFree = runCatching { StatFs(context.cacheDir.absolutePath).availableBytes }.getOrDefault(-1L)
-                    if (cacheFree in 0 until (pending + 32L * 1024 * 1024)) {
+                    if (!hasCacheSpace(cacheFree, total, part.length()) || !canPublish(entity, part, gateway, total)) {
+                        // A full response already superseded this prefix. No retry can reuse it.
+                        if (!range.append) part.delete()
                         return@withContext TaskOutcome.Failed("no_space", retryable = false)
                     }
                 }
@@ -154,7 +185,10 @@ class DownloadTask(
                 var downloaded = existing
                 var lastPublish = 0L
                 var lastPersist = 0L
+                stopReason?.let { return@withContext stopOutcome(part, it) }
+                writingPart = true
                 FileOutputStream(part, range.append).use { out ->
+                    if (range.append) out.checkResumeOffset(existing) else validator.replace(tag)
                     body.byteStream().use { input ->
                         val buf = ByteArray(1 shl 18)
                         while (true) {
@@ -182,16 +216,22 @@ class DownloadTask(
                         out.fd.sync()
                     }
                 }
+                writingPart = false
                 // Only a server-declared size can prove truncation.
                 if (downloaded == 0L || (declaredTotal != null && downloaded != declaredTotal)) {
-                    if (downloaded == 0L) part.delete()
+                    if (downloaded == 0L) part.delete() else part.checkPartLength(downloaded)
                     dao.setProgress(entity.id, downloaded, total)
                     return@withContext TaskOutcome.Failed("truncated", retryable = true)
                 }
                 dao.setProgress(entity.id, downloaded, downloaded)
                 entity = entity.copy(downloadedBytes = downloaded, totalBytes = downloaded)
             }
+            stopReason?.let { return@withContext stopOutcome(part, it) }
             finish(entity, part, gateway, hasher)
+        } catch (_: InvalidPartLength) {
+            part.delete()
+            dao.setProgress(entity.id, 0, entity.totalBytes)
+            TaskOutcome.Failed("range_reset", retryable = true)
         } catch (bad: InvalidDownload) {
             part.delete()
             dao.setProgress(entity.id, 0, entity.totalBytes)
@@ -205,18 +245,30 @@ class DownloadTask(
             call?.cancel()
             // An abort we asked for surfaces as a socket error: report the intended outcome.
             stopReason?.let { return@withContext stopOutcome(part, it) }
+            if (t.isNoSpace()) {
+                if (writingPart) {
+                    // Free the cache if the write itself failed. A complete, verified
+                    // part on a different volume remains usable after freeing space.
+                    part.delete()
+                    dao.setProgress(entity.id, 0, entity.totalBytes)
+                }
+                return@withContext TaskOutcome.Failed("no_space", retryable = false)
+            }
             log.w("Download", "task ${entity.id} failed: ${t.javaClass.simpleName}: ${t.message}")
             when (t) {
                 is UnknownHostException, is SocketTimeoutException, is SocketException, is InterruptedIOException -> TaskOutcome.Deferred
                 is IOException -> TaskOutcome.Failed(t.message ?: "io", retryable = true)
                 else -> TaskOutcome.Failed(t.message ?: t.javaClass.simpleName, retryable = false)
             }
+        } finally {
+            if (!part.exists()) part.resumeTag.delete()
         }
     }
 
     // Both initial and resumed requests must still match the installation the user approved.
     private suspend fun destinationConflict(entity: DownloadEntity, gateway: FileGateway): TaskOutcome.Failed? {
-        if (entity.kind == DownloadKind.FIRMWARE) return null
+        if (entity.kind == DownloadKind.FIRMWARE) return firmwareDestinationConflict(entity, gateway)
+        if (!entity.isLocalGame) return TaskOutcome.Failed("library_changed", retryable = false)
         // Legacy ROM rows predate the source key. Still check their saved destination.
         val key = entity.sourceNameKey ?: Rom.nameKeyOf(entity.fileName)
         val approved = entity.replacementJson?.let { Json.decodeFromString<RomReplacement>(it) }
@@ -225,7 +277,8 @@ class DownloadTask(
         val queued = entity.romContextJson?.let { Json.decodeFromString<RomDownloadContext>(it) }
         if (queued != null && !queued.matches(serverStore.config.value.baseUrl, gateway.root.serialize()))
             return TaskOutcome.Failed("library_changed", retryable = false)
-        val installed = localLibrary.installation(gateway, entity.platformSlug, key, dir, entity.fileName, extract)
+        val installed = localLibrary.installation(gateway, entity.platformSlug, key, dir, entity.fileName, extract,
+            ticket = approved?.let { ReplacementTicket(entity.romId, entity.createdAt) })
         if (!installed.permits(approved, entity.fileName)) return TaskOutcome.Failed("duplicate_rom", retryable = false)
         if (!extract && approved == null && gateway.exists(dir, entity.fileName)) return TaskOutcome.Failed("name_taken", retryable = false)
         if (!extract && approved == null && queued != null &&
@@ -234,8 +287,18 @@ class DownloadTask(
         return null
     }
 
+    private fun canPublish(entity: DownloadEntity, part: File, gateway: FileGateway, total: Long): Boolean {
+        val firmware = entity.kind == DownloadKind.FIRMWARE
+        val extract = !firmware && entity.extract && (Extractor.isZip(entity.fileName) || Extractor.is7z(entity.fileName))
+        val rename = !extract && gateway.canRenamePart(part, entity.targetRelDir, firmware)
+        return hasPublicationSpace(gateway.freeSpaceBytes(), total, extract, rename)
+    }
+
     private suspend fun finish(entity: DownloadEntity, part: File, gateway: FileGateway, hasher: Hasher?): TaskOutcome {
+        stopReason?.let { return stopOutcome(part, it) }
         // ---- verify ----
+        // Also covers 416 at EOF, where no output stream was opened.
+        part.checkPartLength(entity.downloadedBytes)
         checkDownloadedFile(part, entity.kind, entity.fileName)
         if (hasher != null) {
             dao.setState(entity.id, DownloadState.VERIFYING)
@@ -246,20 +309,54 @@ class DownloadTask(
                 return TaskOutcome.Failed("hash_mismatch", retryable = true)
             }
         }
+        val firmware = entity.kind == DownloadKind.FIRMWARE
+        val extract = !firmware && entity.extract && (Extractor.isZip(entity.fileName) || Extractor.is7z(entity.fileName))
+        // An archive can publish this same file, despite the queue containing two different
+        // download names. Reserve it only after networking and verification have finished.
+        if (!firmware && !extract) {
+            return withRomPublication(entity.targetRelDir, listOf(entity.fileName),
+                { stopReason?.let { return stopOutcome(part, it) } }) {
+                stopReason?.let { return stopOutcome(part, it) }
+                publishVerified(entity, part, gateway, firmware, extract)
+            }
+        }
+        return publishVerified(entity, part, gateway, firmware, extract)
+    }
+
+    private suspend fun publishVerified(
+        entity: DownloadEntity, part: File, gateway: FileGateway, firmware: Boolean, extract: Boolean,
+    ): TaskOutcome {
         destinationConflict(entity, gateway)?.let { return it }
+        // Other downloads may have consumed the space since the first check.
+        if (!canPublish(entity, part, gateway, entity.downloadedBytes))
+            return TaskOutcome.Failed("no_space", retryable = false)
         // Firmware targets carry an absolute file path ("abs:/…/RetroArch/system/bios.bin");
         // gatewayFor() already rooted the gateway at its directory, so nothing is relative here.
         val relDir = if (entity.targetRelDir.startsWith("abs:")) "" else entity.targetRelDir
+        val newFolder = extract && '/' in relDir && try {
+            !gateway.exists(relDir.substringBeforeLast('/'), relDir.substringAfterLast('/'))
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) { false }
         if (!gateway.ensureDir(relDir)) return TaskOutcome.Failed("cannot_create_dir", retryable = false)
-
-        val extract = entity.extract && (Extractor.isZip(entity.fileName) || Extractor.is7z(entity.fileName))
         val resultPath: String
         if (extract) {
             dao.setState(entity.id, DownloadState.EXTRACTING)
-            val size = part.length().coerceAtLeast(1)
+            val size = entity.downloadedBytes
+            part.checkPartLength(size)
             val approved = entity.replacementJson?.let { Json.decodeFromString<RomReplacement>(it) }
-            val extractor = Extractor(gateway, approved?.names)
-            val staging = ".romm-${entity.id}.tmp"
+            val key = entity.sourceNameKey ?: Rom.nameKeyOf(entity.fileName)
+            val parent = if (approved == null) relDir else
+                localLibrary.stagingParentForReplacement(gateway, entity.platformSlug, key, relDir)
+                    ?: return TaskOutcome.Failed("duplicate_rom", retryable = false)
+            val extractor = Extractor(gateway, approved?.names, parent) { move ->
+                if (approved == null) move()
+                else localLibrary.publishReplacement(gateway, entity.platformSlug, key, entity.fileName, approved,
+                    ReplacementTicket(entity.romId, entity.createdAt), parent, move) ?: throw Extractor.Conflict()
+            }
+            // Never reopen an old working directory after a restart. Numeric names remain
+            // compatible with the existing cleanup of abandoned staging directories.
+            val staging = ".romm-${java.util.UUID.randomUUID().mostSignificantBits and Long.MAX_VALUE}.tmp"
             val onProgress: (Long) -> Unit = { consumed ->
                 publish(DownloadProgress(entity.id, consumed.coerceAtMost(size), size, 0, DownloadState.EXTRACTING))
             }
@@ -276,6 +373,7 @@ class DownloadTask(
                 dao.setProgress(entity.id, 0, entity.totalBytes)
                 return TaskOutcome.Failed("duplicate_rom", retryable = false)
             } catch (t: Throwable) {
+                if (t.leavesArchiveUsable()) throw t
                 // A broken archive stays broken: keeping the .part would make every retry resume
                 // at EOF, get a 416 and extract the same corrupt bytes forever.
                 part.delete()
@@ -284,33 +382,31 @@ class DownloadTask(
             }
             part.delete()
             resultPath = gateway.displayPath(relDir)
-            val entries = gateway.list(relDir).associateBy { it.name }
-            for (name in res.topLevelNames) {
-                val isDir = entries[name]?.isDirectory ?: false
-                localLibrary.registerDownloaded(
-                    entity.platformSlug, joinRel(relDir, name), name, if (isDir) 0 else gateway.sizeOf(relDir, name),
-                    isDir, entity.sourceNameKey,
-                )
-            }
-            // A folder-per-game download counts as one present game under its folder name too.
-            if (relDir.contains('/')) {
-                val folder = relDir.substringAfterLast('/')
-                localLibrary.registerDownloaded(entity.platformSlug, relDir, folder, 0, true, entity.sourceNameKey)
-            }
+            if (approved == null) localLibrary.registerDownloaded(gateway, entity.platformSlug, relDir, res.topLevelNames,
+                entity.sourceNameKey, newFolder = newFolder)
         } else {
             dao.setState(entity.id, DownloadState.MOVING)
             publish(DownloadProgress(entity.id, entity.totalBytes, entity.totalBytes, 0, DownloadState.MOVING))
-            val expected = part.length()
-            if (!gateway.moveIn(part, relDir, entity.fileName)) return TaskOutcome.Failed("move_failed", retryable = true)
+            val expected = entity.downloadedBytes
+            stopReason?.let { return stopOutcome(part, it) }
+            part.checkPartLength(expected)
+            val moved = if (firmware) {
+                try {
+                    (gateway as DirectFileGateway).moveFirmwareIn(part, entity.fileName)
+                } catch (_: FileAlreadyExistsException) {
+                    return TaskOutcome.Failed("name_taken", retryable = false)
+                }
+            } else gateway.moveIn(part, relDir, entity.fileName)
+            if (!moved) return TaskOutcome.Failed("move_failed", retryable = true)
             val actual = gateway.sizeOf(relDir, entity.fileName)
             if (actual != expected) {
-                gateway.delete(relDir, entity.fileName)
+                if (!firmware) gateway.delete(relDir, entity.fileName)
                 return TaskOutcome.Failed("move_size_mismatch", retryable = true)
             }
             resultPath = gateway.displayPath(relDir) + "/" + entity.fileName
-            localLibrary.registerDownloaded(entity.platformSlug, joinRel(relDir, entity.fileName), entity.fileName, actual, false, entity.sourceNameKey)
-            if (relDir.contains('/')) {
-                localLibrary.registerDownloaded(entity.platformSlug, relDir, relDir.substringAfterLast('/'), 0, true)
+            if (entity.isLocalGame) {
+                localLibrary.registerDownloaded(gateway, entity.platformSlug, relDir, listOf(entity.fileName),
+                    entity.sourceNameKey, singleFileSize = actual)
             }
         }
         dao.complete(entity.id, resultPath)
@@ -329,8 +425,6 @@ class DownloadTask(
 
     private fun partFile(id: Long): File = File(context.cacheDir, "downloads").apply { mkdirs() }.let { File(it, "$id.part") }
 
-    private fun joinRel(a: String, b: String) = if (a.isEmpty()) b else "$a/$b"
-
     /** Streaming md5 / sha1 / crc32 verifier; re-fed from disk on resume. */
     private class Hasher private constructor(private val algo: String, private val expected: String) {
         private var digest: MessageDigest? = if (algo == "crc") null else MessageDigest.getInstance(algo)
@@ -338,7 +432,16 @@ class DownloadTask(
 
         fun update(buf: ByteArray, n: Int) { digest?.update(buf, 0, n); crc?.update(buf, 0, n) }
         fun reset() { digest?.reset(); crc?.reset() }
-        fun feedFile(f: File) { f.inputStream().use { input -> val b = ByteArray(1 shl 18); while (true) { val n = input.read(b); if (n < 0) break; update(b, n) } } }
+        fun feedFile(f: File, stop: () -> Boolean) {
+            f.inputStream().use { input ->
+                val buffer = ByteArray(1 shl 18)
+                while (!stop()) {
+                    val read = input.read(buffer)
+                    if (read < 0) break
+                    update(buffer, read)
+                }
+            }
+        }
         fun matches(): Boolean {
             val actual = digest?.digest()?.joinToString("") { "%02x".format(it) } ?: "%08x".format(crc!!.value)
             return actual.equals(expected.trim(), ignoreCase = true)

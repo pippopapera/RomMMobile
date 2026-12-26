@@ -16,6 +16,7 @@ import coil3.disk.directory
 import coil3.memory.MemoryCache
 import coil3.network.okhttp.OkHttpNetworkFetcherFactory
 import coil3.request.crossfade
+import com.rommmobile.app.core.design.CoverRepairInterceptor
 import com.rommmobile.app.core.network.ImageHttpClient
 import com.rommmobile.app.core.util.FileLogger
 import com.rommmobile.app.feature.downloads.engine.DownloadEngine
@@ -39,6 +40,16 @@ class RomMApp : Application(), Configuration.Provider, SingletonImageLoader.Fact
         // The button map is read synchronously on every key, so it lives on the bus and follows
         // the preference from the first moment the process can receive input.
         appScope.launch { settings.buttonMap.collect { gamepad.map = it } }
+        appScope.launch {
+            settings.experience.collect { choice ->
+                try {
+                    syncLauncherIcon(choice)
+                } catch (e: RuntimeException) {
+                    // A launcher failure must never block access to the user's library.
+                    fileLogger.w("Launcher", "Could not apply launcher icon", e)
+                }
+            }
+        }
         // Resume any queued downloads that survived a process death.
         downloadEngine.resumeAfterProcessStart()
     }
@@ -52,6 +63,7 @@ class RomMApp : Application(), Configuration.Provider, SingletonImageLoader.Fact
     override fun newImageLoader(context: PlatformContext): ImageLoader =
         ImageLoader.Builder(context)
             .components {
+                add(CoverRepairInterceptor())
                 add(OkHttpNetworkFetcherFactory(callFactory = { imageHttpClient.client }))
             }
             .memoryCache {

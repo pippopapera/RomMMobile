@@ -42,6 +42,8 @@ class DownloadWorker @AssistedInject constructor(
     override suspend fun doWork(): Result {
         try {
             setForeground(notifier.foregroundInfo(null))
+        } catch (cancelled: kotlinx.coroutines.CancellationException) {
+            throw cancelled
         } catch (t: Throwable) {
             // Missing notification permission on Android 13+: keep going without the banner.
             log.w("DownloadWorker", "foreground not available: ${t.message}")
@@ -52,7 +54,8 @@ class DownloadWorker @AssistedInject constructor(
         }
         log.i("DownloadWorker", if (drained) "queue drained" else "waiting for network")
         // "Pause all" also drains the runnable queue: only announce real completions.
-        if (drained && engine.completedInRun) notifier.notifyQueueFinished()
+        if (drained && engine.takeCompletion()) notifier.notifyQueueFinished()
+        if (drained) engine.recheckAfterDrain(id)
         return if (drained) Result.success() else Result.retry()
     }
 }

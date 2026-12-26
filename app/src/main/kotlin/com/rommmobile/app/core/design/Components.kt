@@ -18,6 +18,7 @@ import android.view.KeyEvent
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.focusGroup
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -38,7 +39,7 @@ import androidx.compose.material.icons.rounded.CloudOff
 import androidx.compose.material.icons.rounded.VideogameAsset
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
-import androidx.compose.material3.Icon
+import com.rommmobile.app.core.design.RommIcon as Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -49,26 +50,33 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.FocusDirection
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.input.InputMode
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.painter.ColorPainter
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.graphics.vector.rememberVectorPainter
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalInputModeManager
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.res.imageResource
 import androidx.compose.ui.res.stringResource
@@ -84,11 +92,11 @@ import coil3.request.ImageRequest
 import coil3.request.crossfade
 import com.rommmobile.app.R
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.launch
 import com.rommmobile.app.core.input.GamepadBus
 import com.rommmobile.app.core.input.LogicalButton
 import com.rommmobile.app.core.input.LocalGamepad
 import com.rommmobile.app.core.input.ModalScope
+import com.rommmobile.app.core.input.rememberHasGamepad
 import kotlin.math.roundToInt
 
 /* ----------------------------- top bar ----------------------------- */
@@ -99,10 +107,16 @@ fun RommTopBar(
     modifier: Modifier = Modifier,
     subtitle: String? = null,
     onBack: (() -> Unit)? = null,
+    @androidx.annotation.DrawableRes district: Int? = null,
+    setupStep: Int? = null,
     actions: @Composable RowScope.() -> Unit = {},
 ) {
     val layout = RommTheme.layout
     val colors = RommTheme.colors
+    if (RommTheme.isPopo) {
+        PopoTopBar(title, modifier, subtitle, onBack, district, setupStep, actions)
+        return
+    }
     Surface(color = colors.surface, modifier = modifier.fillMaxWidth()) {
         Row(
             modifier = Modifier.height(layout.topBarHeight).padding(horizontal = 4.dp),
@@ -131,38 +145,49 @@ fun RommTopBar(
 @Composable
 fun Skeleton(modifier: Modifier = Modifier, shape: Shape = MaterialTheme.shapes.medium) {
     val transition = rememberInfiniteTransition(label = "skeleton")
-    val alpha by transition.animateFloat(
+    val opacity = transition.animateFloat(
         initialValue = 0.35f, targetValue = 0.75f,
         animationSpec = infiniteRepeatable(tween(900), RepeatMode.Reverse), label = "alpha",
     )
-    Box(modifier.alpha(alpha).clip(shape).background(RommTheme.colors.toplayer))
+    // Keep the clipped layer used by Modifier.alpha, reading opacity only when the layer updates.
+    Box(
+        modifier.graphicsLayer {
+            alpha = opacity.value
+            clip = true
+        }.clip(shape).background(RommTheme.colors.toplayer)
+    )
 }
 
 /* ----------------------------- images ----------------------------- */
 
 /**
- * An image request that asks again, twice and spaced out, when the load fails. Measured on the
- * owner's handheld: a 2.4 GHz link with a quarter of its packets retransmitted turns a few
- * covers per screen into timeouts, and a failed load used to stay a grey tile until the card
- * was composed again from scratch. The memory-cache key changes per attempt so Coil sees a new
- * request rather than an equal one it has already answered; the disk-cache key does not, so a
- * retry that succeeds is cached like any other load.
+ * Network failures retain the two spaced retries. A cached 404 or a decode failure
+ * gets one shared repair instead. The initial request always uses the normal caches.
  */
 @Composable
-private fun rememberRetryingRequest(url: String, crossfadeMs: Int?): Pair<ImageRequest, () -> Unit> {
+private fun rememberRetryingRequest(url: String, crossfadeMs: Int?): Pair<ImageRequest, (Throwable) -> Unit> {
     val context = LocalContext.current
-    val scope = rememberCoroutineScope()
-    var attempt by remember(url) { mutableIntStateOf(0) }
-    val request = remember(url, attempt) {
+    var attempt by remember(url) { mutableStateOf(CoverAttempt.INITIAL) }
+    var pending by remember(url) { mutableStateOf<CoverAttempt?>(null) }
+    val request = remember(context, url, attempt, crossfadeMs) {
         ImageRequest.Builder(context).data(url)
             .apply { if (crossfadeMs != null) crossfade(crossfadeMs) }
-            .apply { if (attempt > 0) memoryCacheKey("$url#retry$attempt") }
+            .apply {
+                if (attempt != CoverAttempt.INITIAL) memoryCacheKey("$url#retry${attempt.ordinal}")
+                if (attempt == CoverAttempt.REPAIR) extras[repairCover] = true
+            }
             .build()
     }
-    val retry: () -> Unit = {
-        if (attempt < 2) scope.launch { delay(1500L * (attempt + 1)); attempt++ }
+    pending?.let { next ->
+        LaunchedEffect(url, next) {
+            delay(if (attempt == CoverAttempt.INITIAL) 1500L else 3000L)
+            attempt = next
+            pending = null
+        }
     }
-    return request to retry
+    return request to { failure: Throwable ->
+        if (pending == null) pending = attempt.next(failure)
+    }
 }
 
 @Composable
@@ -191,7 +216,7 @@ fun CoverImage(
         error = fallback,
         fallback = fallback,
         contentScale = contentScale,
-        onError = { retry() },
+        onError = { retry(it.result.throwable) },
     )
 }
 
@@ -210,7 +235,7 @@ fun PlatformIcon(url: String?, size: Dp, modifier: Modifier = Modifier) {
         error = fallback,
         fallback = fallback,
         contentScale = ContentScale.Fit,
-        onError = { retry() },
+        onError = { retry(it.result.throwable) },
     )
 }
 
@@ -220,9 +245,9 @@ fun PlatformIcon(url: String?, size: Dp, modifier: Modifier = Modifier) {
 fun StatusPill(text: String, container: Color, content: Color = Color.White, modifier: Modifier = Modifier) {
     Text(
         text = text,
-        modifier = modifier.background(container, PillShape).padding(horizontal = 7.dp, vertical = 2.dp),
+        modifier = modifier.background(container, if (RommTheme.isPopo) MaterialTheme.shapes.extraSmall else PillShape).padding(horizontal = 7.dp, vertical = 2.dp),
         style = MaterialTheme.typography.labelSmall,
-        color = content,
+        color = if (RommTheme.isPopo && container.luminance() > 0.19f) RommTheme.colors.background else content,
         maxLines = 1,
     )
 }
@@ -231,7 +256,7 @@ fun StatusPill(text: String, container: Color, content: Color = Color.White, mod
 fun Badge(text: String, modifier: Modifier = Modifier, container: Color = RommTheme.colors.translucent) {
     Text(
         text = text,
-        modifier = modifier.background(container, RoundedCornerShape(6.dp)).padding(horizontal = 5.dp, vertical = 1.dp),
+        modifier = modifier.background(container, if (RommTheme.isPopo) MaterialTheme.shapes.extraSmall else RoundedCornerShape(6.dp)).padding(horizontal = 5.dp, vertical = 1.dp),
         style = MaterialTheme.typography.labelSmall,
         color = Color.White,
         fontWeight = FontWeight.Medium,
@@ -241,6 +266,10 @@ fun Badge(text: String, modifier: Modifier = Modifier, container: Color = RommTh
 
 @Composable
 fun SectionHeader(text: String, modifier: Modifier = Modifier) {
+    if (RommTheme.isPopo) {
+        PopoSection(text, modifier)
+        return
+    }
     Text(
         text = text,
         style = MaterialTheme.typography.titleMedium,
@@ -260,7 +289,7 @@ fun EmptyState(
     onAction: (() -> Unit)? = null,
 ) {
     Column(modifier.fillMaxSize().padding(24.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
-        Icon(icon, contentDescription = null, tint = RommTheme.colors.onSurfaceMuted, modifier = Modifier.size(44.dp))
+        if (RommTheme.isPopo) PopoEmptyIcon(icon) else Icon(icon, contentDescription = null, tint = RommTheme.colors.onSurfaceMuted, modifier = Modifier.size(44.dp))
         Spacer(Modifier.height(12.dp))
         Text(title, style = MaterialTheme.typography.titleMedium, textAlign = TextAlign.Center)
         if (subtitle != null) {
@@ -294,7 +323,7 @@ fun AutoFocusButton(label: String, onClick: () -> Unit, modifier: Modifier = Mod
     // Asking once fails silently while the node is still being placed; a few spaced requests
     // cost nothing and re-requesting on an already-focused node is a no-op.
     LaunchedEffect(Unit) { repeat(6) { runCatching { fr.requestFocus() }; delay(40) } }
-    Button(onClick = onClick, modifier = modifier.focusRequester(fr).gamepadFocusRing(PillShape)) { Text(label) }
+    Button(onClick = onClick, shape = rommActionShape(), modifier = modifier.focusRequester(fr).gamepadFocusRing(rommActionShape())) { Text(label) }
 }
 
 @Composable
@@ -335,6 +364,7 @@ fun SettingRow(
     Row(
         modifier
             .fillMaxWidth()
+            .then(if (RommTheme.isPopo) Modifier.popoDivider() else Modifier)
             .gamepadFocusRow(MaterialTheme.shapes.medium)
             .clip(MaterialTheme.shapes.medium)
             .then(if (onClick != null) Modifier.clickable(enabled = enabled, onClick = onClick) else Modifier)
@@ -353,14 +383,15 @@ fun SettingRow(
 @Composable
 fun SwitchRow(title: String, checked: Boolean, onCheckedChange: (Boolean) -> Unit, modifier: Modifier = Modifier, subtitle: String? = null, enabled: Boolean = true) {
     SettingRow(title = title, subtitle = subtitle, onClick = { onCheckedChange(!checked) }, enabled = enabled, modifier = modifier) {
-        Switch(checked = checked, onCheckedChange = null, enabled = enabled)
+        if (RommTheme.isPopo) PopoSwitch(checked)
+        else Switch(checked = checked, onCheckedChange = null, enabled = enabled)
     }
 }
 
 /* ----------------------------- dialogs ----------------------------- */
 
 /**
- * Focus lands on the confirm button; B (BACK) dismisses. Global gamepad shortcuts are muted
+ * Focus lands on the requested button. B (BACK) dismisses. Global gamepad shortcuts are muted
  * while it is on screen thanks to [ModalScope].
  */
 @Composable
@@ -372,37 +403,55 @@ fun RommDialog(
     modifier: Modifier = Modifier,
     dismissText: String? = stringResource(R.string.action_cancel),
     destructive: Boolean = false,
-    focusConfirm: Boolean = true,
+    focusConfirm: Boolean = !destructive,
     content: @Composable () -> Unit,
 ) {
     ModalScope()
     val confirmFr = remember { FocusRequester() }
     val dismissFr = remember { FocusRequester() }
-    LaunchedEffect(Unit) {
-        // Dialog content lives in its own window and may not be placed on the first frame.
-        repeat(6) {
-            runCatching { if (focusConfirm) confirmFr.requestFocus() else dismissFr.requestFocus() }
-            delay(40)
-        }
+    val initial = when {
+        focusConfirm -> confirmFr
+        dismissText != null -> dismissFr
+        else -> null
     }
+    var focusInside by remember { mutableStateOf(false) }
     AlertDialog(
         onDismissRequest = onDismissRequest,
-        modifier = modifier,
+        modifier = modifier.onFocusChanged { focusInside = it.hasFocus }.focusGroup(),
         shape = MaterialTheme.shapes.extraLarge,
         containerColor = RommTheme.colors.toplayer,
         title = { Text(title, style = MaterialTheme.typography.titleMedium) },
-        text = { DialogPadRemap(onBack = onDismissRequest); content() },
+        text = {
+            DialogPadRemap(onBack = onDismissRequest)
+            // Read the dialog's own input mode and window focus. The activity behind it
+            // can still be in touch mode when a handheld returns from a system picker.
+            if (initial != null) {
+                val input = LocalInputModeManager.current
+                val windowFocused = LocalWindowInfo.current.isWindowFocused
+                val hasPad by rememberHasGamepad()
+                val touch = input.inputMode == InputMode.Touch
+                var placed by remember(initial) { mutableStateOf(false) }
+                LaunchedEffect(initial, windowFocused, hasPad, touch) {
+                    if (!windowFocused) return@LaunchedEffect
+                    if (touch && hasPad) input.requestInputMode(InputMode.Keyboard)
+                    withFrameNanos { }
+                    // A nested editor can hand focus to its next field. Leave it there.
+                    if (!placed || !focusInside) placed = initial.requestFocus(FocusDirection.Enter)
+                }
+            }
+            content()
+        },
         confirmButton = {
             if (destructive) {
-                TextButton(onClick = onConfirm, modifier = Modifier.focusRequester(confirmFr).gamepadFocusRing(PillShape)) {
+                TextButton(onClick = onConfirm, shape = rommActionShape(), modifier = Modifier.focusRequester(confirmFr).gamepadFocusRing(rommActionShape())) {
                     Text(confirmText, color = RommTheme.colors.red)
                 }
             } else {
-                Button(onClick = onConfirm, modifier = Modifier.focusRequester(confirmFr).gamepadFocusRing(PillShape)) { Text(confirmText) }
+                Button(onClick = onConfirm, shape = rommActionShape(), modifier = Modifier.focusRequester(confirmFr).gamepadFocusRing(rommActionShape())) { Text(confirmText) }
             }
         },
         dismissButton = if (dismissText != null) {
-            { TextButton(onClick = onDismissRequest, modifier = Modifier.focusRequester(dismissFr).gamepadFocusRing(PillShape)) { Text(dismissText) } }
+            { TextButton(onClick = onDismissRequest, shape = rommActionShape(), modifier = Modifier.focusRequester(dismissFr).gamepadFocusRing(rommActionShape())) { Text(dismissText) } }
         } else null,
         properties = DialogProperties(usePlatformDefaultWidth = RommTheme.layout.widthDp >= 480),
     )
@@ -414,7 +463,7 @@ fun RommDialog(
  * Wraps the dialog window's callback with the same translation the Activity applies.
  */
 @Composable
-private fun DialogPadRemap(onBack: () -> Unit) {
+internal fun DialogPadRemap(onBack: () -> Unit) {
     val bus = LocalGamepad.current
     val view = LocalView.current
     val back by rememberUpdatedState(onBack)

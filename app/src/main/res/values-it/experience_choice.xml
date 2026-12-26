@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="experience_choice_title">Scegli il tuo percorso</string>
+    <string name="experience_choice_hint">Puoi cambiare scelta nelle impostazioni.</string>
+</resources>

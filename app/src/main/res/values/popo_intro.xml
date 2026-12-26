@@ -1,0 +1,7 @@
+<resources>
+    <string name="intro_press">PRESS</string>
+    <string name="intro_wait">AWAITING INPUT</string>
+    <string name="intro_tv">PRESS OK ON THE REMOTE</string>
+    <string name="intro_ready">NEURAL LINK READY</string>
+    <string name="intro_click">Press START</string>
+</resources>

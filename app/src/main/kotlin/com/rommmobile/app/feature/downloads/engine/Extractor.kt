@@ -1,6 +1,7 @@
 package com.rommmobile.app.feature.downloads.engine
 
 import com.rommmobile.app.core.storage.FileGateway
+import com.rommmobile.app.core.storage.StagingDirectory
 import kotlinx.coroutines.ensureActive
 import org.apache.commons.compress.archivers.sevenz.SevenZFile
 import java.io.BufferedInputStream
@@ -18,7 +19,12 @@ import kotlin.coroutines.coroutineContext
  * are preserved. Entries are written under a hidden staging folder first and moved into
  * place only when every member succeeded, so a frontend scanning mid-way sees nothing.
  */
-class Extractor(private val gateway: FileGateway, private val approvedNames: List<String>? = null) {
+class Extractor(
+    private val gateway: FileGateway,
+    private val approvedNames: List<String>? = null,
+    private val stagingParent: String? = null,
+    private val publish: suspend (suspend () -> Result) -> Result = { move -> move() },
+) {
 
     data class Result(val topLevelNames: List<String>, val bytesWritten: Long)
 
@@ -26,15 +32,28 @@ class Extractor(private val gateway: FileGateway, private val approvedNames: Lis
     class Aborted : java.io.IOException("extraction aborted")
     class Conflict : java.io.IOException("archive destinations changed")
 
+    private suspend fun staged(
+        dir: String, name: String, action: suspend (String, StagingDirectory) -> Result,
+    ): Result {
+        val parent = stagingParent ?: dir
+        if (parent != dir && (approvedNames == null || '/' !in dir || dir.substringBeforeLast('/') != parent))
+            throw Conflict()
+        val lease = gateway.createStaging(parent, name) ?: throw IOException("cannot reserve staging directory")
+        try {
+            return action(joinRel(parent, name), lease)
+        } finally {
+            lease.cleanup()
+        }
+    }
+
     /** [onProgress] receives bytes consumed from the archive file (0..archive.length()). */
     suspend fun extractZip(archive: File, relDir: String, stagingName: String, abort: () -> Boolean, onProgress: (Long) -> Unit): Result {
-        val staging = joinRel(relDir, stagingName)
-        if (!gateway.ensureDir(staging)) throw IOException("cannot create $staging")
-        val counting = CountingInputStream(BufferedInputStream(FileInputStream(archive), 1 shl 18))
-        val top = LinkedHashSet<String>()
-        var written = 0L
-        try {
+        return staged(relDir, stagingName) { staging, lease ->
+            val counting = CountingInputStream(BufferedInputStream(FileInputStream(archive), 1 shl 18))
+            val top = LinkedHashSet<String>()
+            var written = 0L
             ZipInputStream(counting).use { zip ->
+                val buffer = ByteArray(1 shl 18)
                 while (true) {
                     coroutineContext.ensureActive()
                     if (abort()) throw Aborted()
@@ -42,24 +61,20 @@ class Extractor(private val gateway: FileGateway, private val approvedNames: Lis
                     val name = archiveMemberName(entry.name) ?: continue
                     if (entry.isDirectory) { gateway.ensureDir(joinRel(staging, name)); top += name.substringBefore('/'); continue }
                     top += name.substringBefore('/')
-                    written += writeMember(staging, name, zip, abort) { onProgress(counting.count) }
+                    written += writeMember(staging, name, buffer, zip::read, abort) { onProgress(counting.count) }
                     zip.closeEntry()
                 }
             }
-            return finish(relDir, staging, top.toList(), written)
-        } catch (t: Throwable) {
-            runCatching { gateway.delete(relDir, stagingName) }
-            throw t
+            finish(relDir, staging, top.toList(), written, lease, abort)
         }
     }
 
     suspend fun extract7z(archive: File, relDir: String, stagingName: String, abort: () -> Boolean, onProgress: (Long) -> Unit): Result {
-        val staging = joinRel(relDir, stagingName)
-        if (!gateway.ensureDir(staging)) throw IOException("cannot create $staging")
-        val top = LinkedHashSet<String>()
-        var written = 0L
-        try {
+        return staged(relDir, stagingName) { staging, lease ->
+            val top = LinkedHashSet<String>()
+            var written = 0L
             SevenZFile.builder().setFile(archive).get().use { sz ->
+                val buffer = ByteArray(1 shl 18)
                 while (true) {
                     coroutineContext.ensureActive()
                     if (abort()) throw Aborted()
@@ -67,31 +82,34 @@ class Extractor(private val gateway: FileGateway, private val approvedNames: Lis
                     val name = archiveMemberName(entry.name) ?: continue
                     if (entry.isDirectory) { gateway.ensureDir(joinRel(staging, name)); top += name.substringBefore('/'); continue }
                     top += name.substringBefore('/')
-                    val memberStream = sz.getInputStream(entry)
+                    // nextEntry already positioned the sequential reader, including inside a solid block.
                     // Solid 7z archives give no per-byte position: report uncompressed bytes written so far.
-                    written += writeMember(staging, name, memberStream, abort) { onProgress(written) }
+                    written += writeMember(staging, name, buffer, sz::read, abort) { onProgress(written) }
                 }
             }
-            return finish(relDir, staging, top.toList(), written)
-        } catch (t: Throwable) {
-            runCatching { gateway.delete(relDir, stagingName) }
-            throw t
+            finish(relDir, staging, top.toList(), written, lease, abort)
         }
     }
 
-    private suspend fun writeMember(staging: String, name: String, input: InputStream, abort: () -> Boolean, tick: () -> Unit): Long {
+    private suspend inline fun writeMember(
+        staging: String,
+        name: String,
+        buffer: ByteArray,
+        read: (ByteArray) -> Int,
+        abort: () -> Boolean,
+        tick: () -> Unit,
+    ): Long {
         val parent = name.substringBeforeLast('/', "")
         val file = name.substringAfterLast('/')
         val dir = joinRel(staging, parent)
         if (parent.isNotEmpty()) gateway.ensureDir(dir)
         var total = 0L
         gateway.openOutput(dir, file).use { out ->
-            val buf = ByteArray(1 shl 18)
             var lastTick = 0L
             while (true) {
-                val n = input.read(buf)
+                val n = read(buffer)
                 if (n < 0) break
-                out.write(buf, 0, n)
+                out.write(buffer, 0, n)
                 total += n
                 if (total - lastTick > (1L shl 20)) {
                     lastTick = total
@@ -109,7 +127,9 @@ class Extractor(private val gateway: FileGateway, private val approvedNames: Lis
      * Roll back newly created files on failure. During a replacement, successfully
      * moved files are the only remaining copies and must not be deleted.
      */
-    private fun finish(relDir: String, staging: String, top: List<String>, written: Long): Result {
+    private suspend fun finish(
+        relDir: String, staging: String, top: List<String>, written: Long, lease: StagingDirectory, abort: () -> Boolean,
+    ): Result {
         if (top.isEmpty() || written == 0L) throw InvalidDownload("invalid_archive")
         // Check the whole set before moving any member, including multi-disc playlists.
         if (approvedNames != null) {
@@ -117,8 +137,20 @@ class Extractor(private val gateway: FileGateway, private val approvedNames: Lis
             if (gateway.list(relDir).any { it.isDirectory && it.name in top }) throw Conflict()
         }
         val replacing = approvedNames != null
-        if (top.any { gateway.exists(relDir, it) != replacing }) throw Conflict()
-        val stagingName = staging.substringAfterLast('/')
+        return withRomPublication(relDir, top, { if (abort()) throw Aborted() }) {
+            publish {
+                coroutineContext.ensureActive()
+                if (abort()) throw Aborted()
+                if (!lease.isCurrent()) throw Conflict()
+                // Recheck the whole set after waiting, including single-member archives.
+                if (top.any { gateway.exists(relDir, it) != replacing }) throw Conflict()
+                moveMembers(staging, relDir, top, replacing)
+                Result(top, written)
+            }
+        }
+    }
+
+    private fun moveMembers(staging: String, relDir: String, top: List<String>, replacing: Boolean) {
         val moved = ArrayList<String>(top.size)
         try {
             for (name in top) {
@@ -131,8 +163,6 @@ class Extractor(private val gateway: FileGateway, private val approvedNames: Lis
             if (!replacing) moved.forEach { runCatching { gateway.delete(relDir, it) } }
             throw t
         }
-        gateway.delete(relDir, stagingName)
-        return Result(top, written)
     }
 
     private fun joinRel(a: String, b: String): String = when {

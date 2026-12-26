@@ -11,6 +11,7 @@ import android.view.MotionEvent
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.activity.viewModels
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.core.content.ContextCompat
 import androidx.compose.runtime.getValue
@@ -19,45 +20,66 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.rommmobile.app.core.design.RommTheme
 import com.rommmobile.app.core.design.ThemeMode
 import com.rommmobile.app.core.input.GamepadBus
-import com.rommmobile.app.data.prefs.SettingsStore
+import com.rommmobile.app.feature.main.AppViewModel
 import com.rommmobile.app.feature.main.RomMRoot
 import dagger.hilt.android.AndroidEntryPoint
 import javax.inject.Inject
+import javax.inject.Provider
+import androidx.lifecycle.lifecycleScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import com.rommmobile.app.data.repo.AuthRepository
 
 @AndroidEntryPoint
 class MainActivity : ComponentActivity() {
 
-    /** Bumped on every new intent so the navigation graph re-reads its extras. */
+    /** A fresh launch from the icon or the download notification, never a simple resume. */
     private val pendingIntentEpoch = androidx.compose.runtime.mutableIntStateOf(0)
 
     @Inject lateinit var gamepad: GamepadBus
-    @Inject lateinit var settings: SettingsStore
+    @Inject lateinit var auth: Provider<AuthRepository>
+    private val appVm by viewModels<AppViewModel>()
 
     private val notificationPermission = registerForActivityResult(ActivityResultContracts.RequestPermission()) { }
+    private var notificationRequested = false
+
+    private fun requestDownloadNotifications() {
+        if (Build.VERSION.SDK_INT < 33 || notificationRequested) return
+        notificationRequested = true
+        if (ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
+            runCatching { notificationPermission.launch(Manifest.permission.POST_NOTIFICATIONS) }
+        }
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
+        // Start the existing singleton's DataStore and Keystore reads before the first
+        // composition. Both callers use the same Hilt instance and initial session.
+        lifecycleScope.launch(Dispatchers.IO) { auth.get() }
         WindowCompat.setDecorFitsSystemWindows(window, false)
-        // Without this the download progress notification is silently dropped on Android 13+,
-        // and a queue running in the background becomes invisible.
-        if (Build.VERSION.SDK_INT >= 33 &&
-            ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
-        ) {
-            runCatching { notificationPermission.launch(Manifest.permission.POST_NOTIFICATIONS) }
-        }
         setContent {
-            val themeMode by settings.themeMode.collectAsStateWithLifecycle(initialValue = ThemeMode.DARK)
-            val screenMargin by settings.screenMarginDp.collectAsStateWithLifecycle(initialValue = 0)
-            RommTheme(themeMode = themeMode, screenMarginDp = screenMargin) {
-                RomMRoot(intentEpoch = pendingIntentEpoch.intValue)
+            // Read the palette, destination and intro from the same settings snapshot.
+            val start by appVm.appStart.collectAsStateWithLifecycle()
+            val themeMode = start?.theme ?: ThemeMode.DARK
+            androidx.compose.runtime.SideEffect {
+                val darkIcons = themeMode == ThemeMode.LIGHT || (themeMode == ThemeMode.SYSTEM &&
+                    resources.configuration.uiMode and android.content.res.Configuration.UI_MODE_NIGHT_MASK == android.content.res.Configuration.UI_MODE_NIGHT_NO)
+                WindowCompat.getInsetsController(window, window.decorView).apply {
+                    isAppearanceLightStatusBars = darkIcons
+                    isAppearanceLightNavigationBars = darkIcons
+                }
+            }
+            RommTheme(themeMode = themeMode, screenMarginDp = start?.screenMarginDp ?: 0) {
+                RomMRoot(appVm, start, intentEpoch = pendingIntentEpoch.intValue, onConfigured = ::requestDownloadNotifications)
             }
         }
     }
 
-    /** singleTask: a notification tap on a live app arrives here, not in onCreate. */
+    /** singleTask delivers a second launch here even if the old activity is still alive. */
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
+        if (intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY != 0) return
         setIntent(intent)
         pendingIntentEpoch.intValue += 1
     }

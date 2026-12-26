@@ -6,6 +6,7 @@ import androidx.room.Insert
 import androidx.room.OnConflictStrategy
 import androidx.room.Query
 import androidx.room.Transaction
+import androidx.room.Update
 import androidx.room.Upsert
 import kotlinx.coroutines.flow.Flow
 
@@ -50,6 +51,12 @@ interface RomDao {
     @Query("SELECT * FROM roms WHERE id = :id")
     suspend fun byId(id: Int): RomEntity?
 
+    @Query("SELECT * FROM roms WHERE id IN (:ids) AND hasNestedSingleFile = 1 AND filesJson IS NOT NULL")
+    suspend fun nestedDetails(ids: List<Int>): List<RomEntity>
+
+    @Query("UPDATE roms SET filesJson = NULL WHERE id = :id AND hasNestedSingleFile = 1 AND filesJson IS NOT NULL")
+    suspend fun forgetNestedFile(id: Int)
+
     @Query("SELECT * FROM roms WHERE platformId = :platformId ORDER BY name COLLATE NOCASE, id")
     fun pagingByPlatform(platformId: Int): PagingSource<Int, RomEntity>
 
@@ -67,8 +74,27 @@ interface RomDao {
     suspend fun count(): Int
 }
 
+/** Only the fields used by the progress indicators and the worker's queue summary. */
+data class OpenDownloadRow(
+    val id: Long,
+    val romId: Int,
+    val title: String,
+    val downloadedBytes: Long,
+    val totalBytes: Long,
+    val state: DownloadState,
+)
+
+private const val OPEN_DOWNLOAD_FIELDS = "id, romId, title, downloadedBytes, totalBytes, state"
+private const val OPEN_DOWNLOADS = "state IN ('PENDING','DOWNLOADING','VERIFYING','EXTRACTING','MOVING','PAUSED')"
+private const val OPEN_FOR_ROM = "romId = :romId AND state NOT IN ('COMPLETED','FAILED','CANCELLED','SKIPPED')"
+
+data class ReplacementTicket(val romId: Int, val createdAt: Long)
+
 @Dao
 interface DownloadDao {
+    @Query("SELECT romId, createdAt FROM downloads WHERE replacementJson IS NOT NULL AND state NOT IN ('COMPLETED','SKIPPED')")
+    suspend fun replacementTickets(): List<ReplacementTicket>
+
     @Insert
     suspend fun insert(item: DownloadEntity): Long
 
@@ -84,11 +110,18 @@ interface DownloadDao {
     @Query("SELECT * FROM downloads ORDER BY CASE state WHEN 'DOWNLOADING' THEN 0 WHEN 'VERIFYING' THEN 0 WHEN 'EXTRACTING' THEN 0 WHEN 'MOVING' THEN 0 WHEN 'PENDING' THEN 1 WHEN 'PAUSED' THEN 2 WHEN 'FAILED' THEN 3 ELSE 4 END, priority DESC, createdAt ASC")
     fun observeAll(): Flow<List<DownloadEntity>>
 
-    @Query("SELECT * FROM downloads WHERE state IN ('PENDING','DOWNLOADING','VERIFYING','EXTRACTING','MOVING','PAUSED')")
-    fun observeOpen(): Flow<List<DownloadEntity>>
+    @Query("SELECT " + OPEN_DOWNLOAD_FIELDS + " FROM downloads WHERE " + OPEN_DOWNLOADS)
+    fun observeOpen(): Flow<List<OpenDownloadRow>>
 
-    @Query("SELECT * FROM downloads WHERE romId = :romId AND state NOT IN ('COMPLETED','FAILED','CANCELLED','SKIPPED')")
-    fun observeOpenForRom(romId: Int): Flow<List<DownloadEntity>>
+    /** The badge includes paused items, unlike the scheduler's countOpen(). */
+    @Query("SELECT COUNT(*) FROM downloads WHERE " + OPEN_DOWNLOADS)
+    fun observeOpenCount(): Flow<Int>
+
+    @Query("SELECT " + OPEN_DOWNLOAD_FIELDS + " FROM downloads WHERE " + OPEN_FOR_ROM)
+    fun observeOpenForRom(romId: Int): Flow<List<OpenDownloadRow>>
+
+    @Query("SELECT EXISTS(SELECT 1 FROM downloads WHERE " + OPEN_FOR_ROM + ")")
+    suspend fun hasOpenForRom(romId: Int): Boolean
 
     @Query("SELECT * FROM downloads WHERE state = 'PENDING' AND notBefore <= :now ORDER BY priority DESC, createdAt ASC LIMIT :limit")
     suspend fun nextPending(limit: Int, now: Long = System.currentTimeMillis()): List<DownloadEntity>
@@ -142,8 +175,23 @@ interface DownloadDao {
 
 @Dao
 interface LocalFileDao {
-    @Query("SELECT nameKey FROM local_files WHERE platformSlug = :slug")
+    @Query("DELETE FROM local_files")
+    suspend fun clearIndex()
+
+    @Query("SELECT DISTINCT nameKey FROM local_files WHERE platformSlug = :slug")
     fun observeKeys(slug: String): Flow<List<String>>
+
+    @Query("SELECT DISTINCT platformSlug, nameKey FROM local_files")
+    fun observePresence(): Flow<List<LocalPresenceRow>>
+
+    @Query("SELECT DISTINCT platformSlug FROM local_files ORDER BY platformSlug")
+    suspend fun indexedSlugs(): List<String>
+
+    @Query("SELECT DISTINCT platformSlug FROM local_files WHERE downloadedByApp = 1")
+    suspend fun downloadedSlugs(): List<String>
+
+    @Query("SELECT fileName, relPath, nameKey, isDirectory, sizeBytes, verifiedAt FROM local_files WHERE platformSlug = :slug AND downloadedByApp = 1")
+    suspend fun downloadedForScan(slug: String): List<DownloadedFileRow>
 
     @Query("SELECT * FROM local_files WHERE platformSlug = :slug ORDER BY fileName COLLATE NOCASE")
     fun observeBySlug(slug: String): Flow<List<LocalFileEntity>>
@@ -160,8 +208,8 @@ interface LocalFileDao {
     @Query("SELECT * FROM local_files WHERE platformSlug = :slug AND nameKey = :nameKey")
     suspend fun byKey(slug: String, nameKey: String): List<LocalFileEntity>
 
-    @Query("SELECT fileName FROM local_files WHERE platformSlug = :slug AND nameKey = :nameKey ORDER BY fileName")
-    fun observeNames(slug: String, nameKey: String): Flow<List<String>>
+    @Query("SELECT * FROM local_files WHERE platformSlug = :slug AND nameKey = :nameKey ORDER BY fileName")
+    fun observeGameFiles(slug: String, nameKey: String): Flow<List<LocalFileEntity>>
 
     @Upsert
     suspend fun upsertAll(items: List<LocalFileEntity>)
@@ -177,8 +225,26 @@ interface LocalFileDao {
         deleteBySlug(slug)
         if (items.isNotEmpty()) upsertAll(items)
     }
+
+    @Query("DELETE FROM folder_mappings WHERE platformSlug = :slug AND relDir = :dir AND source = :source AND updatedAt = :updatedAt")
+    suspend fun forgetIfCurrent(slug: String, dir: String, source: MappingSource, updatedAt: Long): Int
+
+    /** A later user choice wins, even when it points to the same folder. */
+    @Transaction
+    suspend fun forgetAndReplace(expected: FolderMappingEntity, items: List<LocalFileEntity>): Boolean {
+        val slug = expected.platformSlug
+        if (forgetIfCurrent(slug, expected.relDir, expected.source, expected.updatedAt) != 1) return false
+        replaceForSlug(slug, items)
+        return true
+    }
 }
 
+data class LocalPresenceRow(val platformSlug: String, val nameKey: String)
+data class DownloadedFileRow(
+    val fileName: String, val relPath: String, val nameKey: String,
+    val isDirectory: Boolean, val sizeBytes: Long,
+    val verifiedAt: Long = Long.MAX_VALUE,
+)
 data class LocalSummaryRow(val platformSlug: String, val count: Int, val bytes: Long)
 
 @Dao
@@ -198,6 +264,15 @@ interface FolderMappingDao {
     @Upsert
     suspend fun upsert(item: FolderMappingEntity)
 
+    /** A slow directory listing must not supersede a selection made while it was running. */
+    @Transaction
+    suspend fun publishDiscovery(expected: FolderMappingEntity?, item: FolderMappingEntity): FolderMappingEntity? {
+        val current = bySlug(item.platformSlug)
+        if (current != expected) return current
+        upsert(item)
+        return item
+    }
+
     @Query("DELETE FROM folder_mappings WHERE platformSlug = :slug")
     suspend fun delete(slug: String)
 
@@ -207,20 +282,23 @@ interface FolderMappingDao {
     @Query("DELETE FROM folder_mappings")
     suspend fun deleteAll()
 
-    @Query("UPDATE folder_mappings SET fileCount = :count WHERE platformSlug = :slug")
-    suspend fun setFileCount(slug: String, count: Int)
+    @Query("UPDATE folder_mappings SET fileCount = :count WHERE platformSlug = :slug AND relDir = :dir AND updatedAt = :revision AND fileCount = :previous")
+    suspend fun setFileCount(slug: String, dir: String, revision: Long, previous: Int, count: Int)
 }
 
 @Dao
 interface CollectionDao {
-    @Query("SELECT * FROM collections WHERE kind = :kind ORDER BY sortOrder, name COLLATE NOCASE")
-    fun observeByKind(kind: CollectionKind): Flow<List<CollectionEntity>>
+    @Query("SELECT * FROM collections WHERE kind = :kind AND (:virtualType IS NULL OR virtualType = :virtualType) ORDER BY sortOrder, name COLLATE NOCASE")
+    fun observeByKind(kind: CollectionKind, virtualType: String?): Flow<List<CollectionEntity>>
 
     @Query("SELECT * FROM collections WHERE key = :key")
     suspend fun byKey(key: String): CollectionEntity?
 
     @Upsert
     suspend fun upsertAll(items: List<CollectionEntity>)
+
+    @Query("SELECT * FROM collections WHERE key IN (:keys)")
+    suspend fun byKeys(keys: List<String>): List<CollectionEntity>
 
     @Query("SELECT key FROM collections WHERE kind = :kind")
     suspend fun keysOf(kind: CollectionKind): List<String>
@@ -230,13 +308,36 @@ interface CollectionDao {
 
     @Transaction
     suspend fun replaceKind(kind: CollectionKind, items: List<CollectionEntity>) {
+        check(kind != CollectionKind.VIRTUAL)
         upsertAll(items)
-        // Virtual collections run to tens of thousands of rows; one NOT IN would blow past
-        // SQLite's 999-variable limit on Android 8-10. Diff in Kotlin, delete in chunks.
-        val keep = items.map { it.key }.toHashSet()
+        // Android 8–10 limit the number of variables in each statement.
+        val keep = items.mapTo(HashSet(items.size)) { it.key }
         val stale = keysOf(kind).filterNot { it in keep }
         stale.chunked(500).forEach { deleteKeys(it) }
     }
+
+    @Update
+    suspend fun updateVirtual(items: List<CollectionEntity>): Int
+
+    @Insert
+    suspend fun insertVirtual(items: List<CollectionEntity>)
+
+    @Transaction
+    suspend fun commitVirtual(added: List<CollectionEntity>, changed: List<CollectionEntity>, stale: List<String>) {
+        // The comparison has already identified existing keys. Avoid an insert constraint
+        // failure for every update and keep the original SQLite row ids.
+        if (added.isNotEmpty()) insertVirtual(added)
+        if (changed.isNotEmpty()) check(updateVirtual(changed) == changed.size)
+        stale.chunked(500).forEach { deleteKeys(it) }
+    }
+}
+
+internal fun changedCollections(
+    batch: List<CollectionEntity>,
+    stored: List<CollectionEntity>,
+): List<CollectionEntity> {
+    val latest = stored.associateByTo(HashMap()) { it.key }
+    return batch.filter { latest.put(it.key, it) != it }
 }
 
 @Dao

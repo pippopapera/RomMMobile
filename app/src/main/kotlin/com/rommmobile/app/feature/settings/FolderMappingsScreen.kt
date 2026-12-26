@@ -21,10 +21,9 @@ import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.CreateNewFolder
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.Refresh
-import androidx.compose.material3.Icon
+import com.rommmobile.app.core.design.RommIcon as Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
@@ -51,7 +50,7 @@ import com.rommmobile.app.core.design.RommTopBar
 import com.rommmobile.app.core.design.SettingRow
 import com.rommmobile.app.core.design.gamepadFocusRing
 import com.rommmobile.app.core.design.gamepadFocusIcon
-import com.rommmobile.app.core.design.gamepadTextField
+import com.rommmobile.app.feature.search.DeckField
 import com.rommmobile.app.core.input.rightStickScroll
 import com.rommmobile.app.data.db.MappingSource
 import com.rommmobile.app.data.mapping.FolderMapping
@@ -63,6 +62,7 @@ import com.rommmobile.app.data.repo.Platform
 import com.rommmobile.app.data.repo.PlatformRepository
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -118,9 +118,22 @@ class FolderMappingsViewModel @Inject constructor(
         _busy.value = false
     }
 
-    fun setUser(slug: String, relDir: String) = viewModelScope.launch { mapping.setUserMapping(slug, relDir); localLibrary.rescan(slug) }
-    fun create(slug: String, name: String) = viewModelScope.launch { mapping.createFolder(slug, name); localLibrary.rescan(slug) }
-    fun clear(slug: String) = viewModelScope.launch { mapping.clear(slug); discover() }
+    fun setUser(slug: String, relDir: String) = viewModelScope.launch {
+        confirmed { mapping.setUserMapping(slug, relDir); localLibrary.rescan(slug) }
+    }
+
+    fun create(slug: String, name: String) = viewModelScope.launch {
+        confirmed { mapping.createFolder(slug, name); localLibrary.rescan(slug) }
+    }
+
+    fun clear(slug: String) = viewModelScope.launch { confirmed { localLibrary.forgetMapping(slug) }; discover() }
+
+    /**
+     * Reading a large folder takes seconds, and leaving the screen cancels this scope. A choice the
+     * user has already made must still reach the end: otherwise it is silently lost, or the folder
+     * is saved while Search and Installed keep showing the games of the previous one.
+     */
+    private suspend fun confirmed(change: suspend () -> Unit) = withContext(NonCancellable) { change() }
 }
 
 @Composable
@@ -213,7 +226,7 @@ fun MappingEditDialog(
             }
             Spacer(Modifier.padding(6.dp))
             Text(stringResource(R.string.mapping_edit_create), style = MaterialTheme.typography.titleSmall)
-            OutlinedTextField(value = newName, onValueChange = { newName = it }, singleLine = true, modifier = Modifier.fillMaxWidth().gamepadTextField(MaterialTheme.shapes.small))
+            DeckField(newName, { newName = it }, stringResource(R.string.folder_name_label), Modifier.fillMaxWidth())
             if (row.mapping != null) {
                 Spacer(Modifier.padding(6.dp))
                 SettingRow(stringResource(R.string.mapping_remove), subtitle = stringResource(R.string.mapping_remove_hint), onClick = onClear)

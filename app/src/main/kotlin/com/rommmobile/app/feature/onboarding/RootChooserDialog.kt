@@ -13,9 +13,8 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.FolderOpen
 import androidx.compose.material3.Button
-import androidx.compose.material3.Icon
+import com.rommmobile.app.core.design.RommIcon as Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -31,11 +30,10 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.rommmobile.app.R
-import com.rommmobile.app.core.design.PillShape
 import com.rommmobile.app.core.design.RommDialog
 import com.rommmobile.app.core.design.RommTheme
 import com.rommmobile.app.core.design.gamepadFocusRing
-import com.rommmobile.app.core.design.gamepadTextField
+import com.rommmobile.app.feature.search.DeckField
 import com.rommmobile.app.core.storage.StorageLocations
 import com.rommmobile.app.core.storage.StorageRoot
 import java.io.File
@@ -105,7 +103,7 @@ fun RootChooserDialog(
                 Spacer(Modifier.height(6.dp))
                 val intent = remember { StorageLocations.allFilesAccessIntent(context) }
                 if (intent != null) {
-                    Button(onClick = { settingsLauncher.launch(intent) }, modifier = Modifier.gamepadFocusRing(PillShape)) {
+                    Button(onClick = { settingsLauncher.launch(intent) }, shape = stepButtonShape(), modifier = Modifier.gamepadFocusRing(stepButtonShape())) {
                         Icon(Icons.Rounded.FolderOpen, null)
                         Spacer(Modifier.width(6.dp))
                         Text(stringResource(R.string.root_allfiles_grant))
@@ -118,14 +116,13 @@ fun RootChooserDialog(
             if (!canPick) {
                 Text(stringResource(R.string.root_no_picker), style = MaterialTheme.typography.bodySmall, color = colors.accent)
                 Spacer(Modifier.height(6.dp))
-                OutlinedTextField(
+                DeckField(
                     value = manual,
                     onValueChange = { manual = it; manualError = null },
-                    singleLine = true,
-                    placeholder = { Text("/storage/emulated/0/ROMs") },
-                    isError = manualError != null,
-                    supportingText = manualError?.let { { Text(stringResource(it)) } },
-                    modifier = Modifier.fillMaxWidth().gamepadTextField(MaterialTheme.shapes.small),
+                    title = title,
+                    placeholder = "/storage/emulated/0/ROMs",
+                    error = manualError?.let { stringResource(it) },
+                    modifier = Modifier.fillMaxWidth(),
                 )
             }
         }

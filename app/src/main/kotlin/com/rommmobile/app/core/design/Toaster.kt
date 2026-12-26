@@ -37,17 +37,23 @@ class Toaster @Inject constructor() {
     private val _messages = MutableSharedFlow<ToastMessage>(extraBufferCapacity = 8)
     val messages: SharedFlow<ToastMessage> = _messages.asSharedFlow()
     fun show(text: String, isError: Boolean = false) { _messages.tryEmit(ToastMessage(text, isError)) }
+
+    internal suspend fun collectVisible(display: (ToastMessage?) -> Unit) {
+        messages.collectLatest { msg ->
+            display(msg)
+            delay(msg.durationMs)
+            // collectLatest cancels the previous timer. Equal messages can share
+            // the same Compose state value, so object identity cannot gate expiry.
+            display(null)
+        }
+    }
 }
 
 @Composable
 fun ToastHost(toaster: Toaster, modifier: Modifier = Modifier) {
     var current by remember { mutableStateOf<ToastMessage?>(null) }
     LaunchedEffect(toaster) {
-        toaster.messages.collectLatest { msg ->
-            current = msg
-            delay(msg.durationMs)
-            if (current === msg) current = null
-        }
+        toaster.collectVisible { current = it }
     }
     val colors = RommTheme.colors
     Box(modifier, contentAlignment = Alignment.BottomCenter) {

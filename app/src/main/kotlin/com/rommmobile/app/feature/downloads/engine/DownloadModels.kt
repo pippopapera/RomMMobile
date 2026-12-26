@@ -32,6 +32,8 @@ sealed interface TaskOutcome {
     data object Completed : TaskOutcome
     data object Paused : TaskOutcome
     data object Cancelled : TaskOutcome
+    /** The scheduler stopped this attempt. Preserve the part and the retry budget. */
+    data object Interrupted : TaskOutcome
     data class Failed(val message: String, val retryable: Boolean) : TaskOutcome
     /** Network gone or Wi-Fi only violated: put back in PENDING and wait for the worker. */
     data object Deferred : TaskOutcome

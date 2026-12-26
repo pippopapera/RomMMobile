@@ -16,6 +16,8 @@ import androidx.compose.runtime.LaunchedEffect
 import android.os.SystemClock
 import androidx.activity.compose.BackHandler
 import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.res.stringResource
@@ -26,19 +28,29 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.hilt.navigation.compose.hiltViewModel
-import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.compose.LifecycleResumeEffect
+import androidx.lifecycle.viewmodel.compose.LocalViewModelStoreOwner
+import androidx.lifecycle.viewmodel.compose.rememberViewModelStoreOwner
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.rememberNavController
+import androidx.navigation.NavBackStackEntry
+import androidx.navigation.NavDestination.Companion.hasRoute
 import androidx.navigation.toRoute
 import com.rommmobile.app.core.design.LocalScreenMargin
 import com.rommmobile.app.core.design.RommTheme
+import com.rommmobile.app.core.design.LocalPopoVisits
+import com.rommmobile.app.core.design.LocalPopoTabAssets
+import com.rommmobile.app.core.design.rememberTabAssets
+import com.rommmobile.app.data.prefs.Experience
+import com.rommmobile.app.feature.intro.ExperienceChoiceScreen
+import com.rommmobile.app.core.design.rememberPopoVisits
 import com.rommmobile.app.core.design.ToastHost
 import com.rommmobile.app.core.input.LocalGamepad
 import com.rommmobile.app.feature.downloads.DownloadsScreen
 import com.rommmobile.app.feature.downloads.engine.DownloadNotifier
 import com.rommmobile.app.feature.game.GameDetailScreen
+import com.rommmobile.app.feature.intro.PopoIntroGate
 import com.rommmobile.app.feature.library.LibraryScreen
 import com.rommmobile.app.feature.onboarding.LoginScreen
 import com.rommmobile.app.feature.onboarding.OnboardingScreen
@@ -49,28 +61,67 @@ import com.rommmobile.app.feature.settings.LocalLibraryScreen
 import com.rommmobile.app.feature.settings.SettingsScreen
 import com.rommmobile.app.feature.update.UpdateDialog
 import com.rommmobile.app.feature.update.UpdateViewModel
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.update
 
 @Composable
-fun RomMRoot(intentEpoch: Int = 0) {
-    val appVm: AppViewModel = hiltViewModel()
-    val start by appVm.startDestination.collectAsStateWithLifecycle()
+internal fun RomMRoot(appVm: AppViewModel, start: AppStart?, intentEpoch: Int, onConfigured: () -> Unit) {
+    val context = LocalContext.current
+    val openDownloads = remember(intentEpoch) {
+        (context as? Activity)?.intent?.getBooleanExtra(DownloadNotifier.EXTRA_OPEN_DOWNLOADS, false) == true
+    }
     val colors = RommTheme.colors
 
-    CompositionLocalProvider(LocalGamepad provides appVm.gamepad) {
-        Box(Modifier.fillMaxSize().background(colors.background)) {
-            when (start) {
-                StartDestination.LOADING -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
-                else -> AppNavHost(appVm, start, intentEpoch)
+    CompositionLocalProvider(LocalGamepad provides appVm.gamepad, LocalPopoVisits provides rememberPopoVisits()) {
+        if (start == null) {
+            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                CircularProgressIndicator()
             }
-            ToastHost(appVm.toaster, Modifier.fillMaxSize())
+        } else if (start.experience == null) {
+            val saveError = stringResource(R.string.experience_save_failed)
+            var attempt by remember { mutableIntStateOf(0) }
+            Box(Modifier.fillMaxSize()) {
+                key(attempt) {
+                    ExperienceChoiceScreen { blackwall ->
+                        appVm.chooseExperience(if (blackwall) Experience.BLACKWALL else Experience.CLASSIC) {
+                            attempt++
+                            appVm.toaster.show(saveError, isError = true)
+                        }
+                    }
+                }
+                ToastHost(appVm.toaster, Modifier.fillMaxSize())
+            }
+        } else PopoIntroGate(intentEpoch, start.experience == Experience.BLACKWALL, openDownloads, start.buttons) { ready ->
+            if (ready && start.destination != StartDestination.ONBOARDING) {
+                LifecycleResumeEffect(Unit) {
+                    onConfigured()
+                    onPauseOrDispose { }
+                }
+            }
+            // The Blackwall backdrop already paints an opaque full-size gradient.
+            val popo = RommTheme.isPopo
+            val fill = Modifier.fillMaxSize()
+            Box(if (popo) fill else fill.background(colors.background)) {
+                val tabAssets = if (popo) rememberTabAssets() else null
+                if (tabAssets != null) com.rommmobile.app.core.design.PopoBackdrop(tabAssets.skyline)
+                // A new launch discards the old navigation stack and its screen ViewModels.
+                val updates: UpdateViewModel = hiltViewModel()
+                val owner = rememberViewModelStoreOwner()
+                CompositionLocalProvider(
+                    LocalViewModelStoreOwner provides owner,
+                    LocalPopoTabAssets provides tabAssets,
+                ) {
+                    AppNavHost(appVm, start.destination, intentEpoch, updates)
+                }
+                ToastHost(appVm.toaster, Modifier.fillMaxSize())
+            }
         }
     }
 }
 
 @Composable
-private fun AppNavHost(appVm: AppViewModel, start: StartDestination, intentEpoch: Int) {
+private fun AppNavHost(appVm: AppViewModel, start: StartDestination, intentEpoch: Int, updates: UpdateViewModel) {
     val navController = rememberNavController()
-    val updates: UpdateViewModel = hiltViewModel()
     val context = LocalContext.current
     val margin = LocalScreenMargin.current
 
@@ -99,22 +150,28 @@ private fun AppNavHost(appVm: AppViewModel, start: StartDestination, intentEpoch
         val intent = (context as? Activity)?.intent
         if (intent?.getBooleanExtra(DownloadNotifier.EXTRA_OPEN_DOWNLOADS, false) == true) {
             intent.removeExtra(DownloadNotifier.EXTRA_OPEN_DOWNLOADS)
-            if (start == StartDestination.HOME) gate.go(DownloadsRoute)
+            if (start == StartDestination.HOME) {
+                val entry = navController.currentBackStackEntry ?: navController.currentBackStackEntryFlow.first()
+                // In Home this is a tab change. From a detail page preserve its Back destination.
+                when {
+                    entry.destination.hasRoute<HomeRoute>() -> entry.homeTabs().update { it.select(Section.DOWNLOADS) }
+                    !entry.destination.hasRoute<DownloadsRoute>() -> gate.go(DownloadsRoute)
+                }
+            }
         }
     }
 
     val startRoute: Any = when (start) {
         StartDestination.ONBOARDING -> OnboardingRoute
         StartDestination.LOGIN -> LoginRoute
-        else -> HomeRoute
+        StartDestination.HOME -> HomeRoute
     }
 
     // B is the only "back" a handheld has, and at the root of the graph navigation-compose's own
     // callback is disabled, so the press fell through to the Activity and dropped the user on the
     // launcher. The root now ARMS an exit rather than taking one: a second press within the window
     // leaves, anything slower is treated as a change of mind. Gated on there being nothing to pop,
-    // so every real back - library to platforms, game to library, dialogs, the keyboard dismiss in
-    // gamepadTextField - is untouched.
+    // so every real back - library to platforms, game to library, dialogs, the in-app keyboard - is untouched.
     val backEntry by navController.currentBackStackEntryAsState()
     val atRoot = backEntry != null && navController.previousBackStackEntry == null
     // Long.MIN_VALUE, not 0: armedAt is compared against uptime, and 0 is a real uptime.
@@ -151,18 +208,35 @@ private fun AppNavHost(appVm: AppViewModel, start: StartDestination, intentEpoch
         composable<LoginRoute> {
             LoginScreen(onDone = { navController.navigate(HomeRoute) { popUpTo(0) { inclusive = true } } })
         }
-        composable<HomeRoute> {
+        composable<HomeRoute> { entry ->
             LifecycleResumeEffect(updates) {
                 updates.check(automatic = true)
                 onPauseOrDispose { }
             }
             MainScaffold(
                 appVm = appVm,
+                tabs = remember(entry) { entry.homeTabs() },
                 onOpenLibrary = { route -> gate.go(route) },
                 onOpenGame = { id -> gate.go(GameRoute(id)) },
-                onOpenDownloads = { gate.go(DownloadsRoute) },
-                onOpenSettings = { gate.go(SettingsRoute) },
-            )
+            ) { onBack ->
+                val saveError = stringResource(R.string.experience_save_failed)
+                SettingsScreen(
+                    onExperience = { choice ->
+                        appVm.chooseExperience(choice) {
+                            appVm.toaster.show(saveError, isError = true)
+                        }
+                    },
+                    onCheckUpdates = { updates.check() },
+                    onBack = onBack,
+                    onOpenMappings = { gate.go(FolderMappingsRoute) },
+                    onOpenDiagnostics = { gate.go(DiagnosticsRoute) },
+                    onOpenLocalLibrary = { gate.go(LocalLibraryRoute) },
+                    onOpenFirmware = { gate.go(FirmwareRoute) },
+                    onOpenControls = { gate.go(ButtonMapRoute) },
+                    onLoggedOut = { navController.navigate(LoginRoute) { popUpTo(0) { inclusive = true } } },
+                    onRerunOnboarding = { navController.navigate(OnboardingRoute) { popUpTo(0) { inclusive = true } } },
+                )
+            }
         }
         composable<LibraryRoute> { entry ->
             val route = entry.toRoute<LibraryRoute>()
@@ -185,19 +259,6 @@ private fun AppNavHost(appVm: AppViewModel, start: StartDestination, intentEpoch
             )
         }
         composable<DownloadsRoute> { DownloadsScreen(onBack = { gate.pop() }) }
-        composable<SettingsRoute> {
-            SettingsScreen(
-                onCheckUpdates = { updates.check() },
-                onBack = { gate.pop() },
-                onOpenMappings = { gate.go(FolderMappingsRoute) },
-                onOpenDiagnostics = { gate.go(DiagnosticsRoute) },
-                onOpenLocalLibrary = { gate.go(LocalLibraryRoute) },
-                onOpenFirmware = { gate.go(FirmwareRoute) },
-                onOpenControls = { gate.go(ButtonMapRoute) },
-                onLoggedOut = { navController.navigate(LoginRoute) { popUpTo(0) { inclusive = true } } },
-                onRerunOnboarding = { navController.navigate(OnboardingRoute) { popUpTo(0) { inclusive = true } } },
-            )
-        }
         composable<FolderMappingsRoute> { FolderMappingsScreen(onBack = { gate.pop() }) }
         composable<DiagnosticsRoute> { DiagnosticsScreen(onBack = { gate.pop() }) }
         composable<LocalLibraryRoute> { LocalLibraryScreen(onBack = { gate.pop() }) }
@@ -206,6 +267,10 @@ private fun AppNavHost(appVm: AppViewModel, start: StartDestination, intentEpoch
     }
     UpdateDialog(updates)
 }
+
+// Scoped to this Home entry so a new login starts at Platforms, but a restored process and
+// a return from Settings children both land on the same tab.
+private fun NavBackStackEntry.homeTabs() = savedStateHandle.getMutableStateFlow("homeTabs", HomeTabs())
 
 /** See the note in AppNavHost: one navigation per transition, the rest are dropped. */
 private class NavGate(private val nav: androidx.navigation.NavHostController) {

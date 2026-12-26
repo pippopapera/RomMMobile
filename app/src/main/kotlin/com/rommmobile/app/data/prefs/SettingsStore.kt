@@ -26,6 +26,25 @@ private val Context.settingsDataStore: DataStore<Preferences> by preferencesData
 
 enum class ViewMode { GRID, LIST }
 
+enum class Experience { CLASSIC, BLACKWALL }
+
+// Before the two modes shared a settings file, both apps could have an implicit
+// theme. Only inherit it for users who already started setting up that package.
+internal fun resolveExperience(
+    saved: String?,
+    existingSetup: Boolean,
+    oldPopoPackage: Boolean,
+    previousTheme: String?,
+): Experience? = Experience.entries.firstOrNull { it.name == saved } ?: when {
+    previousTheme == ThemeMode.POPO.name -> Experience.BLACKWALL
+    !existingSetup && previousTheme == null -> null
+    oldPopoPackage -> Experience.BLACKWALL
+    else -> Experience.CLASSIC
+}
+
+internal fun classicTheme(saved: String?): ThemeMode =
+    ThemeMode.entries.firstOrNull { it != ThemeMode.POPO && it.name == saved } ?: ThemeMode.DARK
+
 enum class SortField(val apiValue: String) {
     NAME("name"),
     RELEASE_DATE("first_release_date"),
@@ -68,6 +87,7 @@ data class Settings(
     val autoExtract7z: Boolean,
     val folderPerGameSlugs: Set<String>,
     val screenMarginDp: Int,
+    val experience: Experience?,
     val themeMode: ThemeMode,
     val biosPath: String?,
     val allowInsecureRemote: Boolean,
@@ -99,6 +119,7 @@ class SettingsStore @Inject constructor(@ApplicationContext private val context:
         val folderPerGame = stringSetPreferencesKey("folder_per_game")
         val folderPerGameCustomized = booleanPreferencesKey("folder_per_game_customized")
         val screenMargin = intPreferencesKey("screen_margin")
+        val experience = stringPreferencesKey("experience")
         val themeMode = stringPreferencesKey("theme_mode")
         val biosPath = stringPreferencesKey("bios_path")
         val allowInsecureRemote = booleanPreferencesKey("allow_insecure_remote")
@@ -128,7 +149,13 @@ class SettingsStore @Inject constructor(@ApplicationContext private val context:
             autoExtract7z = p[K.autoExtract7z] ?: false,
             folderPerGameSlugs = if (p[K.folderPerGameCustomized] == true) (p[K.folderPerGame] ?: emptySet()) else DEFAULT_FOLDER_PER_GAME,
             screenMarginDp = p[K.screenMargin] ?: 0,
-            themeMode = p[K.themeMode]?.let { runCatching { ThemeMode.valueOf(it) }.getOrNull() } ?: ThemeMode.DARK,
+            experience = resolveExperience(
+                saved = p[K.experience],
+                existingSetup = p[K.onboardingDone] != null || p[K.storageRoot] != null || p[K.buttonMapRecorded] == true,
+                oldPopoPackage = context.packageName.removeSuffix(".debug").endsWith(".popo"),
+                previousTheme = p[K.themeMode],
+            ),
+            themeMode = classicTheme(p[K.themeMode]),
             biosPath = p[K.biosPath],
             allowInsecureRemote = p[K.allowInsecureRemote] ?: false,
             extractOverrides = (p[K.extractOverrides] ?: emptySet()).mapNotNull { e ->
@@ -140,8 +167,7 @@ class SettingsStore @Inject constructor(@ApplicationContext private val context:
     }
 
     val onboardingDone: Flow<Boolean> = settings.map { it.onboardingDone }.distinctUntilChanged()
-    val themeMode: Flow<ThemeMode> = settings.map { it.themeMode }.distinctUntilChanged()
-    val screenMarginDp: Flow<Int> = settings.map { it.screenMarginDp }.distinctUntilChanged()
+    val experience: Flow<Experience?> = settings.map { it.experience }.distinctUntilChanged()
     val viewMode: Flow<ViewMode> = settings.map { it.viewMode }.distinctUntilChanged()
     val storageRoot: Flow<StorageRoot?> = settings.map { it.storageRoot }.distinctUntilChanged()
     val launcher: Flow<Launcher> = settings.map { it.launcher }.distinctUntilChanged()
@@ -167,6 +193,8 @@ class SettingsStore @Inject constructor(@ApplicationContext private val context:
     suspend fun setAutoExtract7z(v: Boolean) = ds.edit { it[K.autoExtract7z] = v }
     suspend fun setFolderPerGame(slugs: Set<String>) = ds.edit { it[K.folderPerGame] = slugs; it[K.folderPerGameCustomized] = true }
     suspend fun setScreenMargin(v: Int) = ds.edit { it[K.screenMargin] = v.coerceIn(0, 16) }
+    // Keep the last classic palette untouched, including when switching back.
+    suspend fun setExperience(v: Experience) = ds.edit { it[K.experience] = v.name }
     suspend fun setThemeMode(v: ThemeMode) = ds.edit { it[K.themeMode] = v.name }
     suspend fun setBiosPath(v: String?) = ds.edit { if (v.isNullOrBlank()) it.remove(K.biosPath) else it[K.biosPath] = v }
     suspend fun setAllowInsecureRemote(v: Boolean) = ds.edit { it[K.allowInsecureRemote] = v }

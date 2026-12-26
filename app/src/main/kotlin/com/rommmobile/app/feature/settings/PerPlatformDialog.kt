@@ -71,11 +71,11 @@ fun PerPlatformDialog(vm: SettingsViewModel, settings: Settings, onDismiss: () -
                                 Text(
                                     stringResource(label),
                                     style = MaterialTheme.typography.labelMedium,
-                                    color = if (selected) colors.white else colors.onSurfaceMuted,
+                                    color = if (selected) androidx.compose.material3.MaterialTheme.colorScheme.onPrimary else colors.onSurfaceMuted,
                                     modifier = Modifier
                                         .padding(end = 6.dp)
-                                        .gamepadFocusRing(PillShape)
-                                        .clip(PillShape)
+                                        .gamepadFocusRing(if (RommTheme.isPopo) androidx.compose.material3.MaterialTheme.shapes.small else PillShape)
+                                        .clip(if (RommTheme.isPopo) androidx.compose.material3.MaterialTheme.shapes.small else PillShape)
                                         .background(if (selected) colors.primary else colors.surface)
                                         .clickable { vm.setExtractOverride(p.slug, value) }
                                         .padding(horizontal = 10.dp, vertical = 4.dp),

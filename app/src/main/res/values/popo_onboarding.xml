@@ -1,0 +1,30 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="popo_ob_guide">Johnny Silverpaw’s guide</string>
+    <string name="popo_ob_name">JOHNNY SILVERPAW</string>
+    <string name="popo_ob_touch_title">Touch controls</string>
+    <string name="popo_ob_device">QR code</string>
+    <string name="popo_ob_controls_touch">Wake up, samurai. Tap Next. We’re going to Night City.</string>
+    <string name="popo_ob_controls_pad">Map your buttons, samurai. They gave me a chrome paw and no thumbs.</string>
+    <string name="popo_ob_controls_ok">Pad’s tuned. Hit Next and let’s find your server.</string>
+    <string name="popo_ob_server">Enter your RomM address. Include the port if you need one.</string>
+    <string name="popo_ob_server_ok">Server’s up. The corpos can bite me. Hit Next.</string>
+    <string name="popo_ob_server_error">Check your address, port and connection. Let’s try again.</string>
+    <string name="popo_ob_auth_device">Scan the QR code with your phone and approve the sign-in.</string>
+    <string name="popo_ob_auth_password">Enter your RomM username and password, then choose Sign in.</string>
+    <string name="popo_ob_auth_token">Paste your token from RomM. Look for one starting with rmm_.</string>
+    <string name="popo_ob_auth_error">Try again or choose another way to sign in.</string>
+    <string name="popo_ob_auth_ok">We’re in, samurai. Hit Next and pick your launcher.</string>
+    <string name="popo_ob_launcher">Who opens the arcade? Pick your launcher.</string>
+    <string name="popo_ob_storage">Show me your launcher’s ROM folder. I’ll find the rest.</string>
+    <string name="popo_ob_storage_ok">Folder’s ready. Hit Next, samurai.</string>
+    <string name="popo_ob_storage_error">Check your permissions or choose another folder.</string>
+    <string name="popo_ob_names">You pick the file names. I’d keep the originals.</string>
+    <string name="popo_ob_summary_scanning">Give me a moment to find your game folders.</string>
+    <string name="popo_ob_summary">Check the folders and hit Finish. The stage is yours, samurai.</string>
+    <string name="popo_ob_permission">Open Android permissions, then come back to choose your folder.</string>
+    <string name="popo_ob_controls_later">Try again or press Next. You can always map the buttons in Settings.</string>
+    <string name="popo_ob_pad_found">Gamepad detected</string>
+    <string name="popo_ob_pad_ready">Gamepad ready</string>
+    <string name="popo_ob_hide_map">Hide mapping</string>
+</resources>

@@ -1,0 +1,7 @@
+<resources>
+    <string name="intro_press">PREMI</string>
+    <string name="intro_wait">IN ATTESA DI INPUT</string>
+    <string name="intro_tv">PREMI OK SUL TELECOMANDO</string>
+    <string name="intro_ready">CONNESSIONE NEURALE PRONTA</string>
+    <string name="intro_click">Premi START</string>
+</resources>

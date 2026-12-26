@@ -3,6 +3,9 @@ package com.rommmobile.app.feature.main
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.rommmobile.app.core.design.Toaster
+import com.rommmobile.app.core.design.ThemeMode
+import com.rommmobile.app.data.prefs.Experience
+import com.rommmobile.app.feature.intro.IntroButtons
 import com.rommmobile.app.core.input.GamepadBus
 import com.rommmobile.app.core.network.ApiErrorKind
 import com.rommmobile.app.core.network.ApiException
@@ -27,7 +30,6 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
-import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
@@ -35,7 +37,26 @@ import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import javax.inject.Inject
 
-enum class StartDestination { LOADING, ONBOARDING, LOGIN, HOME }
+enum class StartDestination { ONBOARDING, LOGIN, HOME }
+
+internal data class AppStart(
+    val destination: StartDestination,
+    val buttons: IntroButtons,
+    val experience: Experience?,
+    val classicTheme: ThemeMode,
+    val screenMarginDp: Int,
+) {
+    val theme get() = if (experience == Experience.BLACKWALL) ThemeMode.POPO else classicTheme
+}
+
+internal fun initialDestination(
+    onboardingDone: Boolean,
+    session: Session,
+): StartDestination = when {
+    !onboardingDone -> StartDestination.ONBOARDING
+    session is Session.LoggedIn -> StartDestination.HOME
+    else -> StartDestination.LOGIN
+}
 
 sealed interface AppEvent {
     data object SessionExpired : AppEvent
@@ -56,13 +77,28 @@ class AppViewModel @Inject constructor(
     private val log: FileLogger,
 ) : ViewModel() {
 
-    val startDestination: StateFlow<StartDestination> = combine(settings.onboardingDone, auth.session) { done, session ->
-        when {
-            !done -> StartDestination.ONBOARDING
-            session is Session.LoggedIn -> StartDestination.HOME
-            else -> StartDestination.LOGIN
+    // Load the target and the recorded controls together. Never briefly use the
+    // default pad layout while a handheld's saved A/B or START/SELECT swap loads.
+    internal val appStart: StateFlow<AppStart?> = combine(settings.settings, auth.session) { s, session ->
+        AppStart(
+            initialDestination(s.onboardingDone, session),
+            IntroButtons.from(s.buttonMap.takeIf { s.buttonMapRecorded }),
+            s.experience, s.themeMode, s.screenMarginDp,
+        )
+    }.stateIn(viewModelScope, SharingStarted.Eagerly, null)
+
+    private var savingChoice: Job? = null
+    fun chooseExperience(value: Experience, onError: () -> Unit) {
+        if (savingChoice?.isActive == true) return
+        savingChoice = viewModelScope.launch {
+            try {
+                settings.setExperience(value)
+            } catch (e: java.io.IOException) {
+                log.w("Experience", "Could not save choice", e)
+                onError()
+            }
         }
-    }.distinctUntilChanged().stateIn(viewModelScope, SharingStarted.Eagerly, StartDestination.LOADING)
+    }
 
     private val _offline = MutableStateFlow(false)
     val offline: StateFlow<Boolean> = _offline.asStateFlow()
@@ -70,7 +106,8 @@ class AppViewModel @Inject constructor(
     private val _events = MutableSharedFlow<AppEvent>(extraBufferCapacity = 4)
     val events: SharedFlow<AppEvent> = _events.asSharedFlow()
 
-    val openDownloadCount: StateFlow<Int> = downloads.observeOpen().map { it.size }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), 0)
+    val openDownloadCount: StateFlow<Int> = downloads.observeOpenCount()
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), 0)
 
     val serverVersion: StateFlow<String?> = serverStore.config.map { it.serverVersion }.stateIn(viewModelScope, SharingStarted.Eagerly, null)
 
@@ -146,7 +183,7 @@ class AppViewModel @Inject constructor(
             if (scanLocal) syncLocal(list)
             launch { collections.refreshUser() }
             launch { collections.refreshSmart() }
-            launch { collections.refreshVirtual() }
+            launch { collections.refreshVirtual(background = !scanLocal) }
         }
     }
 

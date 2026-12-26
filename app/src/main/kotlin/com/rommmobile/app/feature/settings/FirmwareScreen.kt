@@ -11,7 +11,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.Memory
-import androidx.compose.material3.Icon
+import com.rommmobile.app.core.design.RommIcon as Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -54,6 +54,9 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import java.io.File
 import javax.inject.Inject
 
@@ -80,24 +83,29 @@ class FirmwareViewModel @Inject constructor(
     private val _biosDir = MutableStateFlow<String?>(null)
     val biosDir: StateFlow<String?> = _biosDir.asStateFlow()
 
-    init {
-        viewModelScope.launch {
-            val s = settings.snapshot()
-            val root = s.storageRoot as? StorageRoot.Direct
-            _biosDir.value = s.biosPath?.takeIf { it.isNotBlank() } ?: root?.let { it.path.substringBeforeLast('/') + "/RetroArch/system" }
-        }
+    private val directoryReady = viewModelScope.launch {
+        val s = settings.snapshot()
+        val root = s.storageRoot as? StorageRoot.Direct
+        _biosDir.value = s.biosPath?.takeIf { it.isNotBlank() } ?: root?.let { it.path.substringBeforeLast('/') + "/RetroArch/system" }
     }
 
+    private var loading: Job? = null
+
     fun select(p: Platform?) {
+        loading?.cancel()
+        _error.value = null
         _selected.value = p
         _items.value = null
-        if (p != null) load(p)
+        if (p != null) loading = load(p)
     }
 
     private fun load(p: Platform) = viewModelScope.launch {
         apiCall { api.firmware(p.id) }.onSuccess { list ->
+            directoryReady.join()
             val dir = _biosDir.value
-            _items.value = list.map { f -> FirmwareItem(f, dir != null && File(dir, f.fileName).exists()) }
+            _items.value = withContext(Dispatchers.IO) {
+                list.map { f -> FirmwareItem(f, dir != null && File(dir, f.fileName).exists()) }
+            }
             _error.value = null
         }.onFailure { _error.value = ApiException.from(it) }
     }
@@ -117,12 +125,14 @@ class FirmwareViewModel @Inject constructor(
 @Composable
 fun FirmwareScreen(onBack: () -> Unit) {
     val vm: FirmwareViewModel = hiltViewModel()
-    val platforms by vm.platforms.collectAsStateWithLifecycle()
+    // LazyColumn can evaluate its content after select(null) has cleared the flows.
+    // Capture the same list that selected this branch for the entire composition.
+    val platforms = vm.platforms.collectAsStateWithLifecycle().value
     val selected by vm.selected.collectAsStateWithLifecycle()
     // The top-bar arrow steps out of the platform first; B has to do the same.
     BackHandler(enabled = selected != null) { vm.select(null) }
-    val items by vm.items.collectAsStateWithLifecycle()
-    val error by vm.error.collectAsStateWithLifecycle()
+    val items = vm.items.collectAsStateWithLifecycle().value
+    val error = vm.error.collectAsStateWithLifecycle().value
     val biosDir by vm.biosDir.collectAsStateWithLifecycle()
     val colors = RommTheme.colors
     val context = LocalContext.current
@@ -141,10 +151,10 @@ fun FirmwareScreen(onBack: () -> Unit) {
                     }
                 }
             }
-            error != null && items == null -> ErrorState(error!!.userMessage(context), onRetry = { vm.select(p) })
+            error != null && items == null -> ErrorState(error.userMessage(context), onRetry = { vm.select(p) })
             items == null -> Text(stringResource(R.string.loading), modifier = Modifier.padding(14.dp), color = colors.onSurfaceMuted)
             else -> LazyColumn(state = listState, modifier = Modifier.fillMaxSize().rightStickScroll(listState), contentPadding = PaddingValues(4.dp)) {
-                items(items!!, key = { it.dto.id }) { item ->
+                items(items, key = { it.dto.id }) { item ->
                     SettingRow(
                         title = item.dto.fileName,
                         subtitle = Format.bytes(item.dto.fileSizeBytes) + (item.dto.md5Hash?.let { " · md5 ${it.take(8)}" } ?: "") + if (item.present) " · " + stringResource(R.string.state_present) else "",

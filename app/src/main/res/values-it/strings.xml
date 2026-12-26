@@ -1,6 +1,11 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">RomMMobile</string>
+    <string name="settings_experience">Esperienza</string>
+    <string name="experience_blackwall">Oltre il Blackwall</string>
+    <string name="experience_classic_hint">Icona originale e accesso diretto.</string>
+    <string name="experience_blackwall_hint">Icona alternativa e intro a ogni avvio.</string>
+    <string name="experience_save_failed">Salvataggio non riuscito. Riprova.</string>
 
     <string name="section_platforms">Piattaforme</string>
     <string name="section_collections">Collezioni</string>
@@ -56,7 +61,10 @@
     <string name="offline_banner">Offline: contenuti dalla cache</string>
     <string name="endpoint_remote">remoto</string>
 
-    <string name="n_games">%d giochi</string>
+    <plurals name="n_games">
+        <item quantity="one">%d gioco</item>
+        <item quantity="other">%d giochi</item>
+    </plurals>
     <string name="library_empty">Niente da mostrare</string>
     <string name="platforms_empty">Nessuna piattaforma</string>
     <string name="platforms_empty_hint">Il server non ha piattaforme con ROM, oppure la libreria non è ancora stata scansionata.</string>
@@ -118,7 +126,11 @@
     <string name="search_no_results">Nessun risultato per “%s”</string>
     <string name="search_no_results_offline">Offline: cercato solo nelle pagine già in cache. Connettiti per cercare in tutta la cartella.</string>
 
-    <string name="dl_subtitle">%1$d attivi · %2$d in attesa</string>
+    <plurals name="dl_subtitle">
+        <item quantity="one">%1$d attivo · %2$d in attesa</item>
+        <item quantity="many">%1$d attivi · %2$d in attesa</item>
+        <item quantity="other">%1$d attivi · %2$d in attesa</item>
+    </plurals>
     <string name="dl_empty">Nessun download</string>
     <string name="dl_empty_hint">Apri la scheda di un gioco e scegli Scarica.</string>
     <string name="dl_section_active">Attivi</string>

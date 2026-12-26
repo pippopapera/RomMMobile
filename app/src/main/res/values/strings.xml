@@ -1,6 +1,11 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">RomMMobile</string>
+    <string name="settings_experience">Experience</string>
+    <string name="experience_blackwall">Oltre il Blackwall</string>
+    <string name="experience_classic_hint">Original icon and direct access.</string>
+    <string name="experience_blackwall_hint">Alternate icon and intro on every launch.</string>
+    <string name="experience_save_failed">Could not save your choice. Try again.</string>
 
     <!-- sections -->
     <string name="section_platforms">Platforms</string>
@@ -60,7 +65,10 @@
     <string name="endpoint_remote">remote</string>
 
     <!-- library -->
-    <string name="n_games">%d games</string>
+    <plurals name="n_games">
+        <item quantity="one">%d game</item>
+        <item quantity="other">%d games</item>
+    </plurals>
     <string name="library_empty">Nothing here</string>
     <string name="platforms_empty">No platforms</string>
     <string name="platforms_empty_hint">The server has no platform with ROMs, or the library was not scanned yet.</string>
@@ -127,7 +135,10 @@
     <string name="search_no_results_offline">Offline: only the pages already cached were searched. Connect to search the whole folder.</string>
 
     <!-- downloads -->
-    <string name="dl_subtitle">%1$d active · %2$d waiting</string>
+    <plurals name="dl_subtitle">
+        <item quantity="one">%1$d active · %2$d waiting</item>
+        <item quantity="other">%1$d active · %2$d waiting</item>
+    </plurals>
     <string name="dl_empty">No downloads</string>
     <string name="dl_empty_hint">Open a game and choose Download.</string>
     <string name="dl_section_active">Active</string>

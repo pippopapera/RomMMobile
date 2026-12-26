@@ -36,9 +36,13 @@ data class ServerConfig(
     val activeUrl: String? = null,
     val serverVersion: String? = null,
 ) {
-    val activeHttpUrl: HttpUrl? get() = activeUrl?.toHttpUrlOrNull()
+    // ServerConfig is immutable. A copy always recomputes both values for the new route.
+    val activeHttpUrl: HttpUrl? = activeUrl?.toHttpUrlOrNull()
     val isConfigured: Boolean get() = !baseUrl.isNullOrBlank()
-    val knownHosts: Set<String> get() = listOfNotNull(baseUrl?.toHttpUrlOrNull()?.host, remoteUrl?.toHttpUrlOrNull()?.host).toSet()
+    val knownHosts: Set<String> = buildSet {
+        baseUrl?.toHttpUrlOrNull()?.host?.let { add(it) }
+        remoteUrl?.toHttpUrlOrNull()?.host?.let { add(it) }
+    }
 
     internal fun withRemoteUrl(url: String?): ServerConfig {
         val remote = url?.takeIf { it.isNotBlank() }

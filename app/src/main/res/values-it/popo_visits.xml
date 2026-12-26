@@ -1,0 +1,114 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="popo_guest_ghost">Johnny Silverpaw · Engramma</string>
+    <string name="popo_train_active">N-CAT in viaggio</string>
+    <string name="popo_train_wait">N-CAT in stazione</string>
+    <string name="popo_train_ride">Prossima fermata, la tua console.</string>
+    <string name="popo_train_arrival">Arrivati, samurai!</string>
+    <string-array name="popo_johnny">
+        <item>Sveglia, samurai. Abbiamo un divano da sventrare.</item>
+        <item>La torre Arasaka? Un tiragraffi con l’ascensore.</item>
+        <item>Le corpo vendono vite extra. Io ne ho sette di serie.</item>
+        <item>Su, su, giù, giù… Chi diavolo muove quel filo?</item>
+        <item>Una zampa di cromo e mi dai il secondo pad?</item>
+        <item>Niente bis, samurai. Ho già buttato giù il microfono.</item>
+        <item>Punto rosso a ore dodici. Coprimi, samurai.</item>
+        <item>Vuoi diventare una leggenda? Butta giù quel vaso.</item>
+        <item>La band si è sciolta. Il cavo l’ho morso io.</item>
+        <item>Mi hanno dato un braccio d’acciaio. Finalmente apro le scatolette.</item>
+        <item>Ho lasciato il segno a Night City. Quattro righe sul cofano.</item>
+        <item>Fai casino, samurai. Se si svegliano, dai la colpa al gatto.</item>
+        <item>Il rock è vivo. Dorme sulla tua tastiera.</item>
+        <item>Arasaka vuole la mia anima. Per due crocchette ci penso.</item>
+        <item>Il Relic me lo tengo. Il collare, col cavolo.</item>
+        <item>Vita tranquilla o gloria eterna? Prima aprimi la scatoletta.</item>
+        <item>Ho chiesto un muro di amplificatori. Mi ci sono arrampicato.</item>
+        <item>Alt ha detto che ho paura di legarmi. Ha visto il guinzaglio.</item>
+        <item>Rogue ha ancora una mia maglietta. E tre pezzi del mio orecchio.</item>
+        <item>Il tecnico dice che il microfono fischia. Gli ho risposto.</item>
+    </string-array>
+    <string-array name="popo_ghost">
+        <item>Ti ho chiesto un piano B. Hai premuto B.</item>
+        <item>Sono nella tua testa. Spostati, che mi acciambello.</item>
+        <item>Ho suonato in posti di merda. Ma qui dentro c’è eco.</item>
+        <item>Ti ho preso il corpo per un’ora. La multa arriva a te.</item>
+        <item>Ti hanno messo una taglia. Hai risposto «M».</item>
+        <item>Mi senti a scatti? Aspetta, smetto di fare le fusa.</item>
+        <item>Ti ho letto nel pensiero. No, non era il lag.</item>
+        <item>Tre ore per scegliere un gioco. Ora hai sonno. Applausi.</item>
+        <item>Mi stai sfrattando col cotton fioc? Sul serio?</item>
+        <item>Rifai il salto. Il Relic ha salvato solo il tonfo.</item>
+        <item>Ho perso tre ricordi. Ti prego, starnutisci ancora.</item>
+        <item>Il Relic gira a 60 fps. I tuoi riflessi a dodici.</item>
+        <item>Ho hackerato il boss. Chiede se ti serve una mano.</item>
+        <item>Vedo quello che vedi tu. Almeno in bagno chiudi gli occhi.</item>
+        <item>Ho graffiato il disco. Da dentro.</item>
+        <item>Mi sono portato dietro le pulci. Il backup era integrale.</item>
+        <item>Il Relic mi sta copiando su di te. Scusa per i tatuaggi.</item>
+        <item>A sinistra, samurai! L’altra sinistra. Vabbè, ricarica.</item>
+        <item>La voce che ti ha detto di buttarti? Era la tua.</item>
+        <item>Hai rifatto il naso dodici volte. Giochi in prima persona.</item>
+        <item>Ti ho dato i miei ricordi. Perché hai messo in pausa su Rogue?</item>
+        <item>Hai due neuroni. Uno è in affitto. Piacere, Johnny.</item>
+        <item>Non è un déjà-vu. Hai rifatto la stessa cazzata.</item>
+        <item>Se muori nel tutorial, io cosa racconto a Rogue?</item>
+        <item>Sono il tuo demone interiore. Smettila con quel «pspsps».</item>
+        <item>Ho aperto una gattaiola nel tuo subconscio. Dà sul vuoto.</item>
+        <item>Alt mi ha trovato un corpo. È un Roomba.</item>
+        <item>Hai chiamato il file «Johnny definitivo 7». Mi preoccupo?</item>
+        <item>Hai sognato di volare. Io ho fatto tutto il tratto a piedi.</item>
+        <item>Sono morto nel 2023. A giudicare dal frigo, anche il latte.</item>
+        <item>Ho rivissuto il tuo primo bacio. Che cazzo facevi coi gomiti?</item>
+        <item>La tua coscienza ha chiesto di parlare. Le ho detto di no.</item>
+        <item>Mi sta cancellando! Ah no, hai battuto le palpebre.</item>
+        <item>Ho spento la vibrazione. Le mani ti tremano di tuo.</item>
+        <item>Il volume è già a zero. Per zittirmi ti serve un prete.</item>
+        <item>Domani lavori. Vuoi che cancelli anche quel ricordo?</item>
+        <item>Ti sento pensare «salva». Hai premuto «carica».</item>
+        <item>Alla terza morte ho venduto la tua partita come sitcom.</item>
+        <item>Hai in testa la stessa canzone da tre giorni. Impara il testo.</item>
+        <item>Vuoi davvero espellere Johnny? Sì? Ehi, era una domanda!</item>
+    </string-array>
+    <string-array name="popo_gamer">
+        <item>Ho un terrorista in testa. L’affitto lo pago tutto io.</item>
+        <item>A Vik devo 21.000 eddie. Secondo te quanti topi sono?</item>
+        <item>Ho smesso col laser. Poi un cecchino mi ha fatto ricadere.</item>
+        <item>Col doppio salto riesco a mancare la mensola due volte.</item>
+        <item>Ho il camuffamento ottico. Mi frega il campanellino.</item>
+        <item>Ho piazzato una cimice. Poi l’ho inseguita per mezz’ora.</item>
+        <item>Judy ha registrato le mie fusa. Le vendono come ansiolitico.</item>
+        <item>Mi sono seduto su una mina. Tu che impegni hai oggi?</item>
+        <item>Il bersaglio si è girato. Ho finto di lavarmi il culo.</item>
+        <item>Dex mi ha detto di mettermi elegante. Ho cambiato collare.</item>
+        <item>Trauma Team mi copre una vita. Le altre sei sono extra.</item>
+        <item>MaxTac ha sfondato la porta. Erano ore che chiedevo di aprire.</item>
+        <item>Mi hanno rapito. Qui danno il salmone. Non pagare il riscatto.</item>
+        <item>Ho salvato la presidente. «Bravo micio» non è un bonifico.</item>
+        <item>Con le lame mantide faccio la pasta. Sul tuo divano.</item>
+        <item>La talpa che dovevo stanare era un tizio. Che delusione.</item>
+        <item>Il veterinario ha letto il chip. Risulto intestato a Johnny.</item>
+        <item>Ho fatto due passi sul cyberdeck. Japantown è al buio.</item>
+        <item>Ho rubato una Quadra. Tu ci arrivi ai pedali?</item>
+        <item>Sì, al Konpeki ho preso il Relic. E tutti gli accappatoi.</item>
+        <item>Le Kiroshi hanno identificato l’intruso. È la mia coda.</item>
+        <item>Il mio primo silenziatore l’ho montato sul citofono.</item>
+        <item>Tre guardie, zero colpi sparati. Tutte allergiche ai gatti.</item>
+        <item>Panam si è presa un carro armato. Io lo scatolone.</item>
+        <item>Tengo testa ad Adam Smasher. L’aspirapolvere spegnilo tu.</item>
+        <item>Sono un merc di livello 60. Sul tetto mi salvano i pompieri.</item>
+        <item>Mi sono fatto clonare. Sono tre ore che ci soffiamo addosso.</item>
+        <item>All’Afterlife ho chiesto il solito. Mi hanno sbattuto fuori.</item>
+        <item>Ho preso un ostaggio. Mi ha grattato il mento. Ora siamo soci.</item>
+        <item>Avevo seminato la NCPD. Poi hanno scosso i croccantini.</item>
+        <item>Ho chiesto un taxi blindato. Mi hanno mandato un trasportino.</item>
+        <item>Il netrunner è in coma. Ho staccato il filo per giocarci.</item>
+        <item>Ho letto il contratto di Arasaka. Poi l’ho coperto di sabbia.</item>
+        <item>Delamain mi ha dato una stella. I sedili erano già così.</item>
+        <item>Sono nel condotto Militech. La testa è passata. Il culo no.</item>
+        <item>Jackie ordinava due tequila. Una per lui, l’altra pure.</item>
+        <item>Hai scritto «che patatino» sotto la mia foto segnaletica?</item>
+        <item>Il Sandevistan l’ho preso per la guerra. Lo uso al buffet.</item>
+        <item>Judy ha montato la mia fuga. Con la musica di Benny Hill.</item>
+        <item>Ho lasciato il corpo a Johnny. Mi sono svegliato castrato.</item>
+    </string-array>
+</resources>

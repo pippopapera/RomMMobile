@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Popo silhouette for Android themed icons. The 48-pixel portrait is centred on the 72-unit adaptive grid. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="72"
+    android:viewportHeight="72">
+    <path android:fillColor="#FFFFFF"
+        android:pathData="M23,19h2v1h1v1h1v1h1v1h1v1h4v-1h6v1h4v-1h1v-1h1v-1h1v-1h1v-1h2v1h2v1h1v2h1v8h1v2h1v2h1v2h1v4h-1v2h-1v1h-1v1h-1v1h-2v-1h1v-1h1v-1h-1v-1h-4v1h-2v1h-3v1h-2v1h-2v1h-1v1h-1v1h-2v-1h-1v-1h-1v-1h-2v-1h-2v-1h-3v-1h-2v-1h-4v1h-1v1h1v1h1v1h-2v-1h-1v-1h-1v-1h-1v-2h-1v-4h1v-2h1v-2h1v-2h1v-8h1v-2h1v-1h2zM23,21h-1v6h5v-1h1v-1h-1v-1h-1v-1h-1v-1h-1v-1zM49,21h-1v1h-1v1h-1v1h-1v1h-1v1h1v1h5v-6zM35,24h-1v3h1v1h2v-1h1v-3zM30,25h-1v1h1v2h1v2h1v-4h-1v-1zM42,25h-1v1h-1v4h1v-2h1v-2h1v-1zM27,30h-1v1h-2v2h-1v4h1v2h1v3h1v-2h4v-1h2v-2h1v-4h-1v-2h-2v-1zM43,30h-1v1h-2v2h-1v4h1v2h2v1h4v-1h2v-2h1v-4h-1v-2h-2v-1zM29,32h2v2h-2zM45,32h2v2h-2zM35,37h-1v2h1v2h-1v1h-2v1h2v-1h4v1h2v-1h-2v-1h-1v-2h1v-2zM20,48h5v1h2v1h4v2h1v3h-4v-1h-2v-1h-2v-1h-1v-1h-1v-1h-1v-1h-1zM47,48h5v1h-1v1h-1v1h-1v1h-1v1h-2v1h-2v1h-4v-3h1v-2h4v-1h2zM34,52h4v2h-4z" />
+</vector>

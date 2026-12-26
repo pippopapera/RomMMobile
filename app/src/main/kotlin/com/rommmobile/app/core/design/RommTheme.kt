@@ -20,7 +20,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
-enum class ThemeMode { DARK, LIGHT, SYSTEM }
+enum class ThemeMode { DARK, LIGHT, SYSTEM, POPO }
 
 /** Extra safe margin (0-16 dp) for rounded corners / TV overscan, chosen in settings. */
 val LocalScreenMargin = staticCompositionLocalOf { 0.dp }
@@ -28,6 +28,8 @@ val LocalScreenMargin = staticCompositionLocalOf { 0.dp }
 object RommTheme {
     val colors: RommColors
         @Composable @ReadOnlyComposable get() = LocalRommColors.current
+    val isPopo: Boolean
+        @Composable @ReadOnlyComposable get() = colors === PopoPalette
     val layout: LayoutClass
         @Composable @ReadOnlyComposable get() = LocalLayoutClass.current
 }
@@ -39,11 +41,12 @@ fun RommTheme(
     content: @Composable () -> Unit,
 ) {
     val dark = when (themeMode) {
-        ThemeMode.DARK -> true
+        ThemeMode.DARK, ThemeMode.POPO -> true
         ThemeMode.LIGHT -> false
         ThemeMode.SYSTEM -> isSystemInDarkTheme()
     }
-    val colors = if (dark) DarkRommColors else LightRommColors
+    val popo = themeMode == ThemeMode.POPO
+    val colors = if (popo) PopoPalette else if (dark) DarkRommColors else LightRommColors
     val layout = rememberLayoutClass()
     val margin: Dp = (screenMarginDp.coerceIn(0, 16)).dp + if (layout.isTv) layout.overscanInset else 0.dp
     CompositionLocalProvider(
@@ -53,8 +56,8 @@ fun RommTheme(
     ) {
         MaterialTheme(
             colorScheme = colors.toColorScheme(),
-            typography = rommTypography(layout),
-            shapes = RommShapes,
+            typography = if (popo) popoType(rommTypography(layout)) else rommTypography(layout),
+            shapes = if (popo) PopoShapes else RommShapes,
         ) {
             // Material pads every Button and IconButton out to a 48 dp touch target while drawing
             // the control smaller inside it. The focus ring is drawn on the node, so it followed

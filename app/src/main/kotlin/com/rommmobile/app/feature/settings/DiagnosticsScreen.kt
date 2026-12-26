@@ -15,12 +15,16 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Share
-import androidx.compose.material3.Icon
+import com.rommmobile.app.core.design.RommIcon as Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
@@ -29,7 +33,9 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.FileProvider
 import androidx.hilt.navigation.compose.hiltViewModel
+import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.ViewModel
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewModelScope
 import com.rommmobile.app.BuildConfig
@@ -136,11 +142,29 @@ fun DiagnosticsScreen(onBack: () -> Unit) {
     val context = LocalContext.current
     val colors = RommTheme.colors
     val scroll = rememberScrollState()
+    val scope = rememberCoroutineScope()
+    val screen = LocalLifecycleOwner.current
+    var exporting by remember { mutableStateOf(false) }
 
     Column(Modifier.fillMaxSize()) {
         RommTopBar(title = stringResource(R.string.settings_diagnostics), onBack = onBack) {
             IconButton(onClick = { vm.refresh() }, modifier = Modifier.gamepadFocusIcon()) { Icon(Icons.Rounded.Refresh, stringResource(R.string.action_refresh)) }
-            IconButton(onClick = { vm.exportLog()?.let { context.startActivity(Intent.createChooser(it, null)) } }, modifier = Modifier.gamepadFocusIcon()) {
+            IconButton(onClick = {
+                if (!exporting) {
+                    exporting = true
+                    scope.launch {
+                        try {
+                            val intent = withContext(Dispatchers.IO) { vm.exportLog() }
+                            // B can start the exit transition before the file is ready.
+                            if (intent != null && screen.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) {
+                                context.startActivity(Intent.createChooser(intent, null))
+                            }
+                        } finally {
+                            exporting = false
+                        }
+                    }
+                }
+            }, modifier = Modifier.gamepadFocusIcon()) {
                 Icon(Icons.Rounded.Share, stringResource(R.string.action_export_log))
             }
         }

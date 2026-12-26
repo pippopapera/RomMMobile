@@ -1,9 +1,8 @@
 package com.rommmobile.app.core.design
 
-import com.rommmobile.app.core.input.LogicalButton
-import com.rommmobile.app.core.input.LocalGamepad
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
+import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -17,21 +16,9 @@ import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.unit.dp
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.WindowInsets
-import androidx.compose.foundation.layout.isImeVisible
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.composed
-import androidx.compose.ui.focus.FocusDirection
 import androidx.compose.ui.focus.onFocusChanged
-import androidx.compose.ui.input.key.Key
-import androidx.compose.ui.input.key.KeyEventType
-import androidx.compose.ui.input.key.key
-import androidx.compose.ui.input.key.onPreviewKeyEvent
-import androidx.compose.ui.input.key.type
-import androidx.compose.ui.input.key.onInterceptKeyBeforeSoftKeyboard
-import androidx.compose.ui.platform.LocalSoftwareKeyboardController
-import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.zIndex
@@ -54,7 +41,8 @@ fun Modifier.gamepadFocus(
 ): Modifier = composed {
     val layout = LocalLayoutClass.current
     var focused by remember { mutableStateOf(false) }
-    val target = scale ?: layout.focusScale
+    val popo = RommTheme.isPopo
+    val target = scale ?: if (popo) minOf(1.035f, layout.focusScale) else layout.focusScale
     val t by animateFloatAsState(
         targetValue = if (focused) 1f else 0f,
         animationSpec = tween(durationMillis = 110),
@@ -73,6 +61,15 @@ fun Modifier.gamepadFocus(
             scaleX = s
             scaleY = s
         }
+        .then(if (popo && shape != CircleShape) Modifier.drawWithContent {
+            drawContent()
+            if (t > 0f) {
+                val line = ringWidthDp.dp.toPx()
+                inset(line / 2f) {
+                    drawOutline(shape.createOutline(size, layoutDirection, this), PopoPalette.primary.copy(alpha = t), style = Stroke(line))
+                }
+            }
+        } else Modifier)
 }
 
 /**
@@ -82,7 +79,7 @@ fun Modifier.gamepadFocus(
  */
 fun Modifier.gamepadFocusRing(shape: Shape, ringWidthDp: Int = 2): Modifier = composed {
     var focused by remember { mutableStateOf(false) }
-    val t by animateFloatAsState(
+    val progress = animateFloatAsState(
         targetValue = if (focused) 1f else 0f,
         animationSpec = tween(durationMillis = 110),
         label = "focusPop",
@@ -91,11 +88,11 @@ fun Modifier.gamepadFocusRing(shape: Shape, ringWidthDp: Int = 2): Modifier = co
         .zIndex(if (focused) 1f else 0f)
         .onFocusChanged { focused = it.isFocused }
         .graphicsLayer {
-            val s = 1f + 0.06f * t
+            val s = 1f + 0.06f * progress.value
             scaleX = s
             scaleY = s
         }
-        .focusGlow(shape, t)
+        .focusGlow(shape, progress)
 }
 
 /**
@@ -106,10 +103,11 @@ fun Modifier.gamepadFocusRing(shape: Shape, ringWidthDp: Int = 2): Modifier = co
  * violet buttons, which is exactly where the user most needs to see it; a white ring with a gap
  * between it and the control reads on a violet fill, on a dark card and on the rail alike.
  */
-private fun Modifier.focusGlow(shape: Shape, t: Float): Modifier = composed {
+private fun Modifier.focusGlow(shape: Shape, progress: State<Float>): Modifier = composed {
     val colors = LocalRommColors.current
     drawWithContent {
         drawContent()
+        val t = progress.value
         if (t <= 0f) return@drawWithContent
         val gap = 3.dp.toPx()
         val line = 2.dp.toPx()
@@ -152,46 +150,4 @@ fun Modifier.gamepadFocusRow(shape: Shape): Modifier = composed {
             drawRect(colors.primary.copy(alpha = 0.20f * t))
             drawRect(colors.primaryLighten.copy(alpha = t), size = Size(3.dp.toPx(), size.height))
         }
-}
-
-/**
- * Single-line text fields swallow D-pad up/down (caret navigation), trapping gamepad users
- * inside the field. This moves focus out instead, and draws the usual ring.
- */
-@OptIn(ExperimentalLayoutApi::class)
-fun Modifier.gamepadTextField(shape: Shape, ringWidthDp: Int = 2, onDismissed: (() -> Unit)? = null): Modifier = composed {
-    val focusManager = LocalFocusManager.current
-    val keyboard = LocalSoftwareKeyboardController.current
-    val bus = LocalGamepad.current
-    val imeVisible = WindowInsets.isImeVisible
-    this
-        // Before the IME sees it, or the keyboard swallows B and the field keeps focus and simply
-        // reopens it. Consumed ONLY while the keyboard is up: with it down, B has to stay a
-        // normal back, or a dialog holding a text field can never be closed from the pad. And
-        // focus is cleared, not moved, because moving it into a neighbouring field just pops the
-        // keyboard straight back open.
-        .onInterceptKeyBeforeSoftKeyboard { event ->
-            // Pre-IME dispatch runs before the Activity ever sees the key, so the user's map is
-            // consulted here directly: the button printed B, whatever code it reports.
-            val isB = bus.logicalFor(event.nativeKeyEvent.keyCode) == LogicalButton.B
-            if (!isB && event.key != Key.Back) return@onInterceptKeyBeforeSoftKeyboard false
-            if (!imeVisible) return@onInterceptKeyBeforeSoftKeyboard false
-            if (event.type == KeyEventType.KeyDown) {
-                keyboard?.hide()
-                focusManager.clearFocus()
-                // The owner may want to send the pad somewhere now that focus sits on nothing.
-                onDismissed?.invoke()
-            }
-            true
-        }
-        .onPreviewKeyEvent { event ->
-            if (event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
-            when (event.key) {
-                Key.DirectionDown -> focusManager.moveFocus(FocusDirection.Down)
-                Key.DirectionUp -> focusManager.moveFocus(FocusDirection.Up)
-                else -> false
-            }
-        }
-    // No ring here: the field already answers focus with its own coloured border (Material
-    // OutlinedTextField), and a second outline around a search box was one too many.
 }

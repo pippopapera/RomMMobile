@@ -43,36 +43,55 @@ class FileLogger @Inject constructor(@ApplicationContext private val context: Co
     fun e(tag: String, msg: String, tr: Throwable? = null) { Log.e(tag, msg, tr); write("E", tag, msg + (tr?.let { "\n" + Log.getStackTraceString(it) } ?: "")) }
 
     private fun write(level: String, tag: String, msg: String) {
-        val line = "${fmt.format(Date())} $level/$tag: $msg\n"
+        val at = Date()
         executor.execute {
             try {
-                val f = current
-                if (f.length() > MAX_BYTES) {
-                    previous.delete()
-                    f.renameTo(previous)
+                // SimpleDateFormat is mutable. Confine it to the single writer thread.
+                val line = "${fmt.format(at)} $level/$tag: $msg\n"
+                synchronized(filesLock) {
+                    val f = current
+                    if (f.length() > MAX_BYTES) {
+                        previous.delete()
+                        f.renameTo(previous)
+                    }
+                    f.appendText(line)
                 }
-                current.appendText(line)
             } catch (_: Throwable) {
             }
         }
     }
 
+    // Rotations, exports and reads run off Main and must see a consistent pair of files.
+    private val filesLock = Any()
+
     /** Merges both rotation files into one export in the cache dir. */
-    fun export(): File {
+    fun export(): File = synchronized(filesLock) {
         val out = File(context.cacheDir, "rommmobile-log.txt")
         out.outputStream().use { os ->
             if (previous.exists()) previous.inputStream().use { it.copyTo(os) }
             if (current.exists()) current.inputStream().use { it.copyTo(os) }
         }
-        return out
+        out
     }
 
-    fun tail(lines: Int): List<String> {
-        val all = ArrayList<String>()
-        if (previous.exists()) all += previous.readLines()
-        if (current.exists()) all += current.readLines()
-        return if (all.size <= lines) all else all.subList(all.size - lines, all.size)
-    }
+    fun tail(lines: Int): List<String> = synchronized(filesLock) { logTail(previous, current, lines) }
 
     private companion object { const val MAX_BYTES = 1L * 1024 * 1024 }
+}
+
+/** Read the newer rotation first. Retain at most the requested number of lines per file. */
+internal fun logTail(previous: File, current: File, lines: Int): List<String> {
+    if (lines <= 0) return emptyList()
+    fun last(file: File, count: Int): List<String> {
+        if (!file.exists()) return emptyList()
+        val out = ArrayDeque<String>()
+        file.forEachLine { line ->
+            if (out.size == count) out.removeFirst()
+            out.addLast(line)
+        }
+        return out
+    }
+    val recent = last(current, lines)
+    if (recent.size == lines) return recent
+    return last(previous, lines - recent.size) + recent
 }

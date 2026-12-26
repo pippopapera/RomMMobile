@@ -12,7 +12,6 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -25,8 +24,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.text.input.KeyboardType
-import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.ViewModel
@@ -41,9 +38,10 @@ import com.rommmobile.app.core.design.SectionHeader
 import com.rommmobile.app.core.design.SettingRow
 import com.rommmobile.app.core.design.SwitchRow
 import com.rommmobile.app.core.design.ThemeMode
+import com.rommmobile.app.data.prefs.Experience
 import com.rommmobile.app.core.design.Toaster
 import com.rommmobile.app.core.design.gamepadFocusRing
-import com.rommmobile.app.core.design.gamepadTextField
+import com.rommmobile.app.feature.search.DeckField
 import com.rommmobile.app.core.input.rightStickScroll
 import com.rommmobile.app.core.network.ApiException
 import com.rommmobile.app.core.network.ServerConfig
@@ -69,6 +67,7 @@ import javax.inject.Inject
 @HiltViewModel
 class SettingsViewModel @Inject constructor(
     private val store: SettingsStore,
+    private val downloads: com.rommmobile.app.feature.downloads.engine.DownloadEngine,
     private val serverStore: ServerStore,
     private val auth: AuthRepository,
     private val mapping: MappingRepository,
@@ -91,9 +90,9 @@ class SettingsViewModel @Inject constructor(
     val rootNames: List<String> get() = mapping.map.rootNamesFor(settings.value?.launcher ?: Launcher.ESDE)
 
     fun setLauncher(l: Launcher) = viewModelScope.launch { store.setLauncher(l); mapping.resetAutomatic() }
-    fun setRoot(root: StorageRoot) = viewModelScope.launch { store.setStorageRoot(root); mapping.resetAutomatic(); localLibrary.rescanAll() }
+    fun setRoot(root: StorageRoot) = viewModelScope.launch { localLibrary.setRoot(root); localLibrary.rescanAll() }
     fun setConcurrency(n: Int) = viewModelScope.launch { store.setConcurrency(n) }
-    fun setWifiOnly(v: Boolean) = viewModelScope.launch { store.setWifiOnly(v) }
+    fun setWifiOnly(v: Boolean) { downloads.setWifiOnly(v) }
     fun setPreserveRomNames(v: Boolean) = viewModelScope.launch { store.setPreserveRomNames(v) }
     fun setCheckForUpdates(enabled: Boolean) = viewModelScope.launch { store.setCheckForUpdates(enabled) }
     fun setExtractZip(v: Boolean) = viewModelScope.launch { store.setAutoExtractZip(v) }
@@ -115,6 +114,7 @@ class SettingsViewModel @Inject constructor(
 
 @Composable
 fun SettingsScreen(
+    onExperience: (Experience) -> Unit,
     onCheckUpdates: () -> Unit,
     onBack: () -> Unit,
     onOpenMappings: () -> Unit,
@@ -137,7 +137,7 @@ fun SettingsScreen(
     var dialog by remember { mutableStateOf<String?>(null) }
 
     Column(Modifier.fillMaxSize()) {
-        RommTopBar(title = stringResource(R.string.section_settings), onBack = onBack)
+        RommTopBar(title = stringResource(R.string.section_settings), district = R.drawable.popo_terminal, onBack = onBack)
         Column(Modifier.fillMaxSize().verticalScroll(scroll).rightStickScroll(scroll).padding(horizontal = layout.padding / 2, vertical = 4.dp)) {
 
             SectionHeader(stringResource(R.string.settings_server))
@@ -177,7 +177,14 @@ fun SettingsScreen(
             SettingRow(stringResource(R.string.settings_margin), subtitle = "${s.screenMarginDp} dp", onClick = { dialog = "margin" })
 
             SectionHeader(stringResource(R.string.settings_appearance))
-            SettingRow(stringResource(R.string.settings_theme), subtitle = themeLabel(s.themeMode), onClick = { dialog = "theme" })
+            SettingRow(
+                stringResource(R.string.settings_experience),
+                subtitle = experienceLabel(s.experience ?: Experience.CLASSIC),
+                onClick = { dialog = "experience" },
+            )
+            if (s.experience == Experience.CLASSIC) {
+                SettingRow(stringResource(R.string.settings_theme), subtitle = themeLabel(s.themeMode), onClick = { dialog = "theme" })
+            }
 
             SectionHeader(stringResource(R.string.settings_advanced))
             SettingRow(stringResource(R.string.settings_diagnostics), subtitle = stringResource(R.string.settings_diagnostics_hint), onClick = onOpenDiagnostics)
@@ -214,7 +221,21 @@ fun SettingsScreen(
         "bios" -> TextInputDialog(stringResource(R.string.settings_bios_path), s.biosPath.orEmpty(), hint = "/storage/emulated/0/RetroArch/system", onDismiss = { dialog = null }) { vm.setBiosPath(it.ifBlank { null }); dialog = null }
         "concurrency" -> ChoiceDialog(stringResource(R.string.settings_concurrency), (1..5).map { it.toString() to null }, s.concurrency - 1, onDismiss = { dialog = null }) { vm.setConcurrency(it + 1); dialog = null }
         "margin" -> ChoiceDialog(stringResource(R.string.settings_margin), listOf(0, 4, 8, 12, 16).map { "$it dp" to null }, listOf(0, 4, 8, 12, 16).indexOf(s.screenMarginDp).coerceAtLeast(0), onDismiss = { dialog = null }) { vm.setMargin(listOf(0, 4, 8, 12, 16)[it]); dialog = null }
-        "theme" -> ChoiceDialog(stringResource(R.string.settings_theme), ThemeMode.entries.map { themeLabel(it) to null }, ThemeMode.entries.indexOf(s.themeMode), onDismiss = { dialog = null }) { vm.setTheme(ThemeMode.entries[it]); dialog = null }
+        "experience" -> ChoiceDialog(
+            title = stringResource(R.string.settings_experience),
+            options = Experience.entries.map {
+                experienceLabel(it) to stringResource(
+                    if (it == Experience.CLASSIC) R.string.experience_classic_hint else R.string.experience_blackwall_hint
+                )
+            },
+            selected = s.experience?.ordinal ?: 0,
+            onDismiss = { dialog = null },
+        ) { i -> dialog = null; onExperience(Experience.entries[i]) }
+        "theme" -> {
+            val modes = ThemeMode.entries.filterNot { it == ThemeMode.POPO }
+            ChoiceDialog(stringResource(R.string.settings_theme), modes.map { themeLabel(it) to null },
+                modes.indexOf(s.themeMode), onDismiss = { dialog = null }) { vm.setTheme(modes[it]); dialog = null }
+        }
         "perplatform" -> PerPlatformDialog(vm, s, onDismiss = { dialog = null })
         "rerun" -> RommDialog(onDismissRequest = { dialog = null }, title = stringResource(R.string.settings_rerun_onboarding), confirmText = stringResource(R.string.action_continue), onConfirm = { dialog = null; vm.resetOnboarding(); onRerunOnboarding() }, focusConfirm = false) {
             Text(stringResource(R.string.settings_rerun_body))
@@ -223,7 +244,13 @@ fun SettingsScreen(
 }
 
 @Composable
-fun themeLabel(mode: ThemeMode): String = when (mode) {
+private fun experienceLabel(value: Experience): String = stringResource(
+    if (value == Experience.BLACKWALL) R.string.experience_blackwall else R.string.app_name
+)
+
+@Composable
+private fun themeLabel(mode: ThemeMode): String = when (mode) {
+    ThemeMode.POPO -> stringResource(R.string.experience_blackwall)
     ThemeMode.DARK -> stringResource(R.string.theme_dark)
     ThemeMode.LIGHT -> stringResource(R.string.theme_light)
     ThemeMode.SYSTEM -> stringResource(R.string.theme_system)
@@ -236,20 +263,17 @@ fun TextInputDialog(
     onDismiss: () -> Unit,
     hint: String? = null,
     error: String? = null,
-    keyboardType: KeyboardType = KeyboardType.Uri,
     onConfirm: (String) -> Unit,
 ) {
     var value by remember { mutableStateOf(initial) }
     RommDialog(onDismissRequest = onDismiss, title = title, confirmText = stringResource(R.string.action_save), onConfirm = { onConfirm(value.trim()) }, focusConfirm = false) {
-        OutlinedTextField(
+        DeckField(
             value = value,
             onValueChange = { value = it },
-            singleLine = true,
-            placeholder = hint?.let { { Text(it) } },
-            isError = error != null,
-            supportingText = error?.let { { Text(it) } },
-            keyboardOptions = KeyboardOptions(keyboardType = keyboardType),
-            modifier = Modifier.fillMaxWidth().gamepadTextField(MaterialTheme.shapes.small),
+            title = title,
+            placeholder = hint,
+            error = error,
+            modifier = Modifier.fillMaxWidth(),
         )
     }
 }
@@ -259,12 +283,12 @@ private fun CloudflareDialog(initialId: String, initialSecret: String, onDismiss
     var id by remember { mutableStateOf(initialId) }
     var secret by remember { mutableStateOf(initialSecret) }
     RommDialog(onDismissRequest = onDismiss, title = stringResource(R.string.settings_cf_access), confirmText = stringResource(R.string.action_save), onConfirm = { onConfirm(id.trim(), secret.trim()) }, focusConfirm = false) {
-        Column {
+        Column(Modifier.verticalScroll(rememberScrollState())) {
             Text(stringResource(R.string.settings_cf_hint), style = MaterialTheme.typography.bodySmall, color = RommTheme.colors.onSurfaceMuted)
             Spacer(Modifier.height(8.dp))
-            OutlinedTextField(value = id, onValueChange = { id = it }, singleLine = true, label = { Text("CF-Access-Client-Id") }, modifier = Modifier.fillMaxWidth().gamepadTextField(MaterialTheme.shapes.small))
+            DeckField(id, { id = it }, "CF-Access-Client-Id", Modifier.fillMaxWidth(), next = true)
             Spacer(Modifier.height(8.dp))
-            OutlinedTextField(value = secret, onValueChange = { secret = it }, singleLine = true, label = { Text("CF-Access-Client-Secret") }, modifier = Modifier.fillMaxWidth().gamepadTextField(MaterialTheme.shapes.small))
+            DeckField(secret, { secret = it }, "CF-Access-Client-Secret", Modifier.fillMaxWidth(), sensitive = true)
         }
     }
 }

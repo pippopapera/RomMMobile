@@ -16,8 +16,8 @@ android {
         applicationId = "com.rommmobile.app"
         minSdk = 26
         targetSdk = 36
-        versionCode = 9
-        versionName = "1.0.7"
+        versionCode = 17
+        versionName = "1.0.8"
         vectorDrawables.useSupportLibrary = true
         // Only ship resources for the locales we actually translate.
         resourceConfigurations += listOf("en", "it")

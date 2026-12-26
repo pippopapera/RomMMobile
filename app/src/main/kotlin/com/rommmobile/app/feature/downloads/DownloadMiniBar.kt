@@ -17,7 +17,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.Pause
-import androidx.compose.material3.Icon
+import com.rommmobile.app.core.design.RommIcon as Icon
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -33,6 +33,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewModelScope
 import com.rommmobile.app.R
+import com.rommmobile.app.core.design.PopoIcons
 import com.rommmobile.app.core.design.RommTheme
 import com.rommmobile.app.core.design.StatusPill
 import com.rommmobile.app.core.design.gamepadFocusRing
@@ -80,6 +81,7 @@ fun DownloadMiniBar(onClick: () -> Unit, modifier: Modifier = Modifier) {
     val state by vm.state.collectAsStateWithLifecycle()
     val colors = RommTheme.colors
     val layout = RommTheme.layout
+    val popo = RommTheme.isPopo
     AnimatedVisibility(visible = state.visible, modifier = modifier, enter = expandVertically(), exit = shrinkVertically()) {
         Column(
             Modifier
@@ -90,7 +92,16 @@ fun DownloadMiniBar(onClick: () -> Unit, modifier: Modifier = Modifier) {
                 .height(layout.miniBarHeight),
         ) {
             Row(Modifier.weight(1f).padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-                Icon(if (state.paused) Icons.Rounded.Pause else Icons.Rounded.Download, contentDescription = null, tint = colors.primaryLighten, modifier = Modifier.size(18.dp))
+                Icon(
+                    when {
+                        state.paused -> Icons.Rounded.Pause
+                        popo -> PopoIcons.Paw
+                        else -> Icons.Rounded.Download
+                    },
+                    contentDescription = null,
+                    tint = if (popo && state.paused) colors.primary else colors.primaryLighten,
+                    modifier = Modifier.size(if (popo) 20.dp else 18.dp),
+                )
                 Spacer(Modifier.width(8.dp))
                 Text(state.title, style = MaterialTheme.typography.bodyMedium, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
                 Spacer(Modifier.width(8.dp))
@@ -108,7 +119,9 @@ fun DownloadMiniBar(onClick: () -> Unit, modifier: Modifier = Modifier) {
                     StatusPill("+${state.queued}", colors.primaryDarken)
                 }
             }
-            Box(Modifier.fillMaxWidth().height(3.dp)) {
+            if (popo) {
+                PopoTransfer(state.percent, paused = state.paused, compact = true)
+            } else Box(Modifier.fillMaxWidth().height(3.dp)) {
                 LinearProgressIndicator(progress = { state.percent / 100f }, modifier = Modifier.fillMaxWidth().height(3.dp), color = colors.primary, trackColor = colors.surface, drawStopIndicator = {})
             }
         }

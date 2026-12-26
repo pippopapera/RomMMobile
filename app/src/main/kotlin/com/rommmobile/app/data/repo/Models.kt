@@ -12,6 +12,15 @@ import com.rommmobile.app.data.prefs.SortField
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.decodeFromJsonElement
+import kotlinx.serialization.json.encodeToJsonElement
+import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonObject
+import java.security.MessageDigest
+import java.util.Base64
 
 @Immutable
 data class Platform(
@@ -174,13 +183,74 @@ private const val SEP = "\u001F" // ASCII unit separator: never appears in names
 private fun List<String>.pack() = joinToString(SEP)
 private fun String.unpack(): List<String> = if (isEmpty()) emptyList() else split(SEP)
 
-fun RomDto.toEntity(json: Json, now: Long): RomEntity {
+fun RomDto.toEntity(json: Json, now: Long): RomEntity = prepare(json, now).entity
+
+// Keep the already converted lists until the network result is handed to the UI.
+// The persisted representation and the offline reader stay independent.
+internal class PreparedRom(
+    val entity: RomEntity,
+    private val files: List<RomFile>,
+    private val siblings: List<Sibling>,
+    val nestedVersion: String?,
+) {
+    fun toModel(base: String?): Rom = entity.toModel(base, files, siblings)
+}
+
+// The primary URL identifies the library even when requests use the remote tunnel.
+// Never persist the URL itself (it may contain credentials).
+internal fun libraryKey(baseUrl: String?): String? = baseUrl?.takeIf { it.isNotBlank() }?.let(::digest)
+
+private fun digest(value: String): String = Base64.getUrlEncoder().withoutPadding().encodeToString(
+    MessageDigest.getInstance("SHA-256").digest(value.toByteArray(Charsets.UTF_8))
+)
+
+private fun String?.isDigest(length: Int): Boolean = this != null && this.length == length &&
+    all { it in '0'..'9' || it in 'a'..'f' || it in 'A'..'F' } && any { it != '0' }
+
+// Some servers omit updated_at. In that case require a positive size and a content
+// digest. A later detail always wins, including a rename with identical content.
+private fun RomDto.nestedVersion(json: Json, source: String): String? {
+    if (fsName.isNullOrBlank() || missingFromFs ||
+        hasMultipleFiles || files.size > 1 || files.any { it.romId != 0 && it.romId != id }) return null
+    if (updatedAt.isNullOrBlank() && (fsSizeBytes <= 0 || !(sha1Hash.isDigest(40) || md5Hash.isDigest(32)))) return null
+    return digest(json.encodeToString(listOf(
+        source, id.toString(), createdAt, updatedAt, platformId.toString(), platformSlug, platformFsSlug,
+        fsName, fsNameNoExt, fsExtension, fsSizeBytes.toString(), revision, md5Hash, sha1Hash, crcHash,
+    )))
+}
+
+// Preserve the array of RomFile objects for clients that ignore unknown JSON fields.
+// Only the nested member has extra cache metadata. RomFile itself remains unchanged.
+private const val SOURCE = "_rommLibrary"
+private const val VERSION = "_rommVersion"
+
+private fun Json.encodeNested(file: RomFile, source: String, version: String?): String {
+    val fields = encodeToJsonElement(file).jsonObject.toMutableMap()
+    fields[SOURCE] = JsonPrimitive(source)
+    if (version != null) fields[VERSION] = JsonPrimitive(version)
+    return JsonArray(listOf(JsonObject(fields))).toString()
+}
+
+internal fun RomEntity.matchesNestedVersion(json: Json, version: String): Boolean {
+    val stored = filesJson ?: return false
+    if (!hasNestedSingleFile || hasMultipleFiles || missingFromFs) return false
+    return runCatching {
+        val file = json.parseToJsonElement(stored).jsonArray.single().jsonObject
+        file[VERSION] == JsonPrimitive(version)
+    }.getOrDefault(false)
+}
+
+internal fun RomDto.prepare(json: Json, now: Long): PreparedRom = prepare(json, now, null)
+
+internal fun RomDto.prepare(json: Json, now: Long, source: String?): PreparedRom {
     val ext = fsExtension?.trimStart('.')?.takeIf { it.isNotBlank() }
     val safeFsName = fsName?.takeIf { it.isNotBlank() } ?: fsNameNoExt?.let { n -> ext?.let { "$n.$it" } ?: n } ?: "rom_$id"
     val noExt = fsNameNoExt ?: safeFsName.substringBeforeLast('.', safeFsName)
-    val files = files.map { RomFile(it.id, it.fileName, it.filePath, it.fileSizeBytes, it.md5Hash, it.sha1Hash, it.crcHash, it.category, it.isTopLevel) }
-    val siblings = siblingRoms.map { Sibling(it.id, it.name, it.fsNameNoTags, it.isMainSibling) }
-    return RomEntity(
+    val files = if (this.files.isEmpty()) emptyList() else this.files.map { RomFile(it.id, it.fileName, it.filePath, it.fileSizeBytes, it.md5Hash, it.sha1Hash, it.crcHash, it.category, it.isTopLevel) }
+    val siblings = if (siblingRoms.isEmpty()) emptyList() else siblingRoms.map { Sibling(it.id, it.name, it.fsNameNoTags, it.isMainSibling) }
+    val nested = source?.takeIf { hasNestedSingleFile && !hasMultipleFiles && files.size <= 1 }
+    val version = nested?.let { nestedVersion(json, it) }
+    val entity = RomEntity(
         id = id,
         platformId = platformId,
         platformSlug = platformSlug ?: platformFsSlug ?: "",
@@ -207,14 +277,41 @@ fun RomDto.toEntity(json: Json, now: Long): RomEntity {
         rating = metadatum?.averageRating,
         genres = (metadatum?.genres ?: emptyList()).pack(),
         companies = (metadatum?.companies ?: emptyList()).pack(),
-        filesJson = if (files.isEmpty()) null else json.encodeToString(files),
+        filesJson = when {
+            files.isEmpty() || (nested != null && missingFromFs) -> null
+            nested != null -> json.encodeNested(files.single(), nested, version)
+            else -> json.encodeToString(files)
+        },
         siblingsJson = if (siblings.isEmpty()) null else json.encodeToString(siblings),
         missingFromFs = missingFromFs,
         cachedAt = now,
     )
+    return PreparedRom(entity, files, siblings, version)
 }
 
-fun RomEntity.toModel(base: String?, json: Json): Rom = Rom(
+private fun RomEntity.readFiles(json: Json, source: String?): List<RomFile> {
+    val stored = filesJson ?: return emptyList()
+    return runCatching {
+        if (hasNestedSingleFile && !hasMultipleFiles) {
+            val fields = json.parseToJsonElement(stored).jsonArray.singleOrNull()?.jsonObject
+            if (fields != null && SOURCE in fields) {
+                if (source == null || fields[SOURCE] != JsonPrimitive(source)) return emptyList()
+                return listOf(json.decodeFromJsonElement<RomFile>(JsonObject(fields - SOURCE - VERSION)))
+            }
+        }
+        json.decodeFromString<List<RomFile>>(stored)
+    }.getOrElse { emptyList() }
+}
+
+fun RomEntity.toModel(base: String?, json: Json): Rom = toModel(base, json, libraryKey(base))
+
+internal fun RomEntity.toModel(base: String?, json: Json, source: String?): Rom = toModel(
+    base,
+    readFiles(json, source),
+    siblingsJson?.let { runCatching { json.decodeFromString<List<Sibling>>(it) }.getOrNull() } ?: emptyList(),
+)
+
+private fun RomEntity.toModel(base: String?, files: List<RomFile>, siblings: List<Sibling>): Rom = Rom(
     id = id,
     platformId = platformId,
     platformSlug = platformSlug,
@@ -241,8 +338,8 @@ fun RomEntity.toModel(base: String?, json: Json): Rom = Rom(
     rating = rating,
     genres = genres.unpack(),
     companies = companies.unpack(),
-    files = filesJson?.let { runCatching { json.decodeFromString<List<RomFile>>(it) }.getOrNull() } ?: emptyList(),
-    siblings = siblingsJson?.let { runCatching { json.decodeFromString<List<Sibling>>(it) }.getOrNull() } ?: emptyList(),
+    files = files,
+    siblings = siblings,
     missingFromFs = missingFromFs,
 )
 

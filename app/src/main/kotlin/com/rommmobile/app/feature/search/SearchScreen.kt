@@ -2,15 +2,7 @@ package com.rommmobile.app.feature.search
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
@@ -42,7 +34,6 @@ import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewModelScope
-import com.rommmobile.app.core.input.rememberHasGamepad
 import com.rommmobile.app.R
 import com.rommmobile.app.core.design.EmptyState
 import com.rommmobile.app.core.design.PillShape
@@ -50,7 +41,7 @@ import com.rommmobile.app.core.design.RommTheme
 import com.rommmobile.app.core.design.RommTopBar
 import com.rommmobile.app.core.design.SectionHeader
 import com.rommmobile.app.core.design.gamepadFocusRing
-import com.rommmobile.app.core.design.gamepadTextField
+import com.rommmobile.app.core.input.rememberHasGamepad
 import com.rommmobile.app.data.db.RecentSearchDao
 import com.rommmobile.app.data.db.RecentSearchEntity
 import com.rommmobile.app.data.repo.LibrarySource
@@ -72,75 +63,95 @@ class SearchViewModel @Inject constructor(private val dao: RecentSearchDao) : Vi
 }
 
 @Composable
-fun SearchScreen(onOpenGame: (Int) -> Unit, onOpenDownloads: () -> Unit) {
+fun SearchScreen(onOpenGame: (Int) -> Unit, onOpenDownloads: () -> Unit, onKeyboardChange: (Boolean) -> Unit = {}) {
     val searchVm: SearchViewModel = hiltViewModel()
     val vm = libraryViewModel(LibrarySource.Search)
     val recent by searchVm.recent.collectAsStateWithLifecycle()
     val state by vm.state.collectAsStateWithLifecycle()
     var text by rememberSaveable { mutableStateOf(state.searchTerm) }
     var showSort by remember { mutableStateOf(false) }
-    val fieldFr = remember { FocusRequester() }
-    val keyboard = LocalSoftwareKeyboardController.current
-    val layout = RommTheme.layout
-    val colors = RommTheme.colors
-
-    // Only when there is no pad. On a handheld this focus is what threw the keyboard over the
-    // screen the moment the tab opened, with no obvious way back out of it.
-    val hasPad by rememberHasGamepad()
-    LaunchedEffect(hasPad) { if (!hasPad && text.isEmpty()) runCatching { fieldFr.requestFocus() } }
-
-    Column(Modifier.fillMaxSize()) {
-        RommTopBar(title = stringResource(R.string.section_search))
-        OutlinedTextField(
-            value = text,
-            onValueChange = { text = it; vm.setSearchTerm(it) },
-            singleLine = true,
-            placeholder = { Text(stringResource(R.string.search_placeholder)) },
-            leadingIcon = { Icon(Icons.Rounded.Search, null) },
-            trailingIcon = {
-                if (text.isNotEmpty()) IconButton(onClick = { text = ""; vm.setSearchTerm("") }) { Icon(Icons.Rounded.Close, stringResource(R.string.action_clear)) }
-            },
-            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-            keyboardActions = KeyboardActions(onSearch = { keyboard?.hide(); searchVm.remember(text) }),
-            modifier = Modifier.fillMaxWidth().padding(horizontal = layout.padding, vertical = 4.dp).focusRequester(fieldFr).gamepadTextField(MaterialTheme.shapes.medium),
+    fun query(value: String) { text = value; vm.setSearchTerm(value) }
+    // A saved query outlives the pager when Android reclaims the process.
+    LaunchedEffect(vm) {
+        if (vm.state.value.searchTerm != text) vm.setSearchTerm(text)
+    }
+    val hasQuery = text.trim().length >= 2
+    val results: @Composable (Modifier, Boolean) -> Unit = { modifier, keyboardOpen ->
+        LaunchedEffect(text) { kotlinx.coroutines.delay(1500); searchVm.remember(text.trim()) }
+        LibraryContent(
+            vm = vm, modifier = modifier, showPlatform = true,
+            onOpenGame = onOpenGame, onOpenDownloads = onOpenDownloads,
+            showSort = showSort, onShowSort = { showSort = it },
+            emptyMessage = stringResource(R.string.search_no_results, text),
+            handleDownloadsShortcut = false, searchDeckOpen = keyboardOpen,
         )
-        if (text.trim().length < 2) {
-            if (recent.isEmpty()) {
-                EmptyState(Icons.Rounded.Search, stringResource(R.string.search_hint_title), subtitle = stringResource(R.string.search_hint_body))
-            } else {
-                SectionHeader(stringResource(R.string.search_recent))
-                FlowRow(Modifier.padding(horizontal = layout.padding), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    recent.forEach { term ->
-                        Row(
-                            Modifier
-                                .gamepadFocusRing(PillShape)
-                                .clip(PillShape)
-                                .background(colors.surface)
-                                .clickable { text = term; vm.setSearchTerm(term) }
-                                .padding(start = 10.dp, end = 4.dp, top = 4.dp, bottom = 4.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Icon(Icons.Rounded.History, null, tint = colors.onSurfaceMuted, modifier = Modifier.height(14.dp))
-                            Spacer(Modifier.padding(2.dp))
-                            Text(term, style = MaterialTheme.typography.labelLarge)
-                            IconButton(onClick = { searchVm.forget(term) }, modifier = Modifier.height(24.dp)) { Icon(Icons.Rounded.Close, null, modifier = Modifier.height(12.dp)) }
-                        }
-                    }
+    }
+    if (RommTheme.isPopo) {
+        PopoSearchPanel(text, ::query, { searchVm.remember(it) }, onKeyboardChange) { keyboardOpen, dismiss ->
+            if (hasQuery) results(Modifier.fillMaxSize(), keyboardOpen)
+            else PopoSuggestions(text, recent, { query(it); dismiss() }, { searchVm.forget(it) })
+        }
+    } else {
+        Column(Modifier.fillMaxSize()) {
+            RommTopBar(title = stringResource(R.string.section_search))
+            ClassicSearchField(text, ::query, { searchVm.remember(text.trim()) })
+            if (hasQuery) results(Modifier.weight(1f), false)
+            else ClassicSuggestions(recent, ::query, { searchVm.forget(it) })
+        }
+    }
+}
+
+@Composable
+private fun ClassicSearchField(text: String, onChange: (String) -> Unit, onSubmit: () -> Unit) {
+    val focus = remember { FocusRequester() }
+    val keyboard = LocalSoftwareKeyboardController.current
+    val hasPad by rememberHasGamepad()
+    // Let handheld users browse suggestions without opening the keyboard on entry.
+    LaunchedEffect(hasPad) { if (!hasPad && text.isEmpty()) focus.requestFocus() }
+    OutlinedTextField(
+        value = text,
+        onValueChange = onChange,
+        singleLine = true,
+        placeholder = { Text(stringResource(R.string.search_placeholder)) },
+        leadingIcon = { Icon(Icons.Rounded.Search, null) },
+        trailingIcon = {
+            if (text.isNotEmpty()) IconButton(onClick = { onChange("") }) {
+                Icon(Icons.Rounded.Close, stringResource(R.string.action_clear))
+            }
+        },
+        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+        keyboardActions = KeyboardActions(onSearch = { keyboard?.hide(); onSubmit() }),
+        modifier = Modifier.fillMaxWidth().padding(horizontal = RommTheme.layout.padding, vertical = 4.dp)
+            .focusRequester(focus).nativeFieldKeys(),
+    )
+}
+
+@Composable
+private fun ClassicSuggestions(recent: List<String>, choose: (String) -> Unit, remove: (String) -> Unit) {
+    if (recent.isEmpty()) {
+        EmptyState(Icons.Rounded.Search, stringResource(R.string.search_hint_title), subtitle = stringResource(R.string.search_hint_body))
+        return
+    }
+    val colors = RommTheme.colors
+    SectionHeader(stringResource(R.string.search_recent))
+    FlowRow(
+        Modifier.padding(horizontal = RommTheme.layout.padding),
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        recent.forEach { term ->
+            Row(
+                Modifier.gamepadFocusRing(PillShape).clip(PillShape).background(colors.surface)
+                    .clickable { choose(term) }.padding(start = 10.dp, end = 4.dp, top = 4.dp, bottom = 4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Icon(Icons.Rounded.History, null, tint = colors.onSurfaceMuted, modifier = Modifier.height(14.dp))
+                Spacer(Modifier.padding(2.dp))
+                Text(term, style = MaterialTheme.typography.labelLarge)
+                IconButton(onClick = { remove(term) }, modifier = Modifier.height(24.dp)) {
+                    Icon(Icons.Rounded.Close, stringResource(R.string.action_delete), modifier = Modifier.height(12.dp))
                 }
             }
-        } else {
-            LaunchedEffect(text) { kotlinx.coroutines.delay(1500); searchVm.remember(text) }
-            LibraryContent(
-                vm = vm,
-                modifier = Modifier.weight(1f),
-                showPlatform = true,
-                onOpenGame = onOpenGame,
-                onOpenDownloads = onOpenDownloads,
-                showSort = showSort,
-                onShowSort = { showSort = it },
-                emptyMessage = stringResource(R.string.search_no_results, text),
-                handleDownloadsShortcut = false,
-            )
         }
     }
 }

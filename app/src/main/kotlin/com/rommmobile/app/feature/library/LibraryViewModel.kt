@@ -70,6 +70,20 @@ fun List<LetterEntry>.step(anchor: Int, steps: Int): LetterEntry? {
     return if (next == cur) null else enabled[next]
 }
 
+/** Same first maximum as filter + maxByOrNull, without a list allocation on each cursor move. */
+internal fun List<LetterEntry>.letterAtAnchor(anchor: Int): LetterEntry? {
+    var best: LetterEntry? = null
+    var bestOffset = Int.MIN_VALUE
+    for (entry in this) {
+        val offset = entry.offset ?: continue
+        if (offset <= anchor && (best == null || offset > bestOffset)) {
+            best = entry
+            bestOffset = offset
+        }
+    }
+    return best
+}
+
 @Immutable
 data class LibraryUiState(
     val viewMode: ViewMode = ViewMode.GRID,
@@ -193,11 +207,13 @@ class LibraryViewModel @AssistedInject constructor(
      * *before* it hands the same one-shot instance to a second collector and Paging throws
      * "Attempt to collect twice from pageEventFlow"; after it the stream is multicast, so a
      * finished download re-filters the list in place instead of rebuilding the pager and refetching.
+     * With ALL, a presence update only changes badges. Keep collecting the same generation.
+     * With PRESENT, filter creates a new wrapper for each updated set of keys.
      */
     val items: Flow<PagingData<Rom>> = combine(basePager, presenceFilter, presenceFlow) { data, filter, pres ->
         if (filter == PresenceFilter.ALL) data
         else data.filter { rom -> pres[rom.platformSlug]?.contains(rom.nameKey) == true }
-    }
+    }.distinctUntilChanged { previous, next -> previous === next }
 
     init {
         viewModelScope.launch {
@@ -248,7 +264,11 @@ class LibraryViewModel @AssistedInject constructor(
         // card and the user was told "2 removed" for a delete that had only half happened.
         withContext(NonCancellable) {
             var gone = 0
-            for (rom in roms) gone += localLibrary.deleteGame(rom.platformSlug, rom.nameKey)
+            val generation = localLibrary.rootGeneration
+            for (rom in roms) {
+                if (generation != localLibrary.rootGeneration) break
+                gone += localLibrary.deleteGame(rom.platformSlug, rom.nameKey, generation)
+            }
             toaster.show(
                 if (gone > 0) context.getString(R.string.bulk_delete_done, gone) else context.getString(R.string.uninstall_failed),
                 isError = gone == 0,
@@ -293,7 +313,7 @@ class LibraryViewModel @AssistedInject constructor(
      * and the first index would report the letter the user just left.
      */
     fun currentLetter(letters: List<LetterEntry>, anchor: Int): LetterEntry? =
-        letters.filter { it.offset != null && it.offset <= anchor }.maxByOrNull { it.offset!! }
+        letters.letterAtAnchor(anchor)
 
     fun jumpTo(entry: LetterEntry) { entry.offset?.let { _jumps.tryEmit(it) } }
 

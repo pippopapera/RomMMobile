@@ -5,6 +5,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
@@ -26,7 +27,7 @@ import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.Icon
+import com.rommmobile.app.core.design.RommIcon as Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
@@ -60,19 +61,24 @@ import com.rommmobile.app.core.design.CoverImage
 import com.rommmobile.app.core.design.ErrorState
 import com.rommmobile.app.core.design.PadBar
 import com.rommmobile.app.core.design.PillShape
+import com.rommmobile.app.core.design.rommActionShape
+import com.rommmobile.app.core.design.PopoIcons
 import com.rommmobile.app.core.design.RommDialog
 import com.rommmobile.app.core.design.RommTheme
 import com.rommmobile.app.core.design.RommTopBar
+import com.rommmobile.app.core.design.ScreenShape
 import com.rommmobile.app.core.design.SectionHeader
 import com.rommmobile.app.core.design.Skeleton
 import com.rommmobile.app.core.design.StatusPill
 import com.rommmobile.app.core.design.Toaster
 import com.rommmobile.app.core.design.gamepadFocusRing
+import com.rommmobile.app.core.design.gamepadFocusRow
 import com.rommmobile.app.core.input.GamepadAction
 import com.rommmobile.app.core.input.rightStickScroll
 import com.rommmobile.app.core.network.ApiException
 import com.rommmobile.app.core.util.Format
 import com.rommmobile.app.data.db.DownloadState
+import com.rommmobile.app.data.db.LocalFileEntity
 import com.rommmobile.app.data.repo.DownloadRepository
 import com.rommmobile.app.data.repo.LocalLibraryRepository
 import com.rommmobile.app.data.repo.Rom
@@ -81,6 +87,7 @@ import com.rommmobile.app.data.repo.RomRepository
 import com.rommmobile.app.feature.downloads.DownloadMiniBar
 import com.rommmobile.app.feature.downloads.EnqueueController
 import com.rommmobile.app.feature.downloads.FolderDialog
+import com.rommmobile.app.feature.downloads.PopoTransfer
 import com.rommmobile.app.feature.downloads.RedownloadDialog
 import com.rommmobile.app.feature.downloads.engine.DownloadProgress
 import com.rommmobile.app.feature.main.GameRoute
@@ -104,6 +111,21 @@ sealed interface GameUiState {
     data class Ready(val rom: Rom) : GameUiState
 }
 
+/** Details can replace the cached ROM while its confirmation dialog is open. */
+internal fun Rom.matchesRemoval(current: Rom?): Boolean =
+    current != null && id == current.id && platformId == current.platformId &&
+        platformSlug.isNotBlank() && platformSlug == current.platformSlug &&
+        fsName == current.fsName && nameKey.isNotBlank() && nameKey == current.nameKey
+
+// Keep exactly the rows that were present when the user opened the dialog.
+// Each is checked against the live index again inside deleteEntry.
+internal class RemovalTarget(val rom: Rom, private val files: List<LocalFileEntity>) {
+    fun rowsFor(current: Rom?): List<LocalFileEntity> =
+        if (rom.matchesRemoval(current) && files.all { it.platformSlug == rom.platformSlug && it.nameKey == rom.nameKey }) {
+            files
+        } else emptyList()
+}
+
 @HiltViewModel
 class GameViewModel @Inject constructor(
     handle: SavedStateHandle,
@@ -119,9 +141,9 @@ class GameViewModel @Inject constructor(
     private val _state = MutableStateFlow<GameUiState>(GameUiState.Loading)
     val state: StateFlow<GameUiState> = _state.asStateFlow()
 
-    val installedNames: StateFlow<List<String>> = _state.flatMapLatest { s ->
+    val installedFiles: StateFlow<List<LocalFileEntity>> = _state.flatMapLatest { s ->
         val rom = (s as? GameUiState.Ready)?.rom
-        if (rom == null) flowOf(emptyList()) else local.installedNames(rom)
+        if (rom == null) flowOf(emptyList()) else local.installedFiles(rom)
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
 
     val progress: StateFlow<DownloadProgress?> = combine(downloads.observeOpenForRom(romId), downloads.progress) { open, prog ->
@@ -143,9 +165,10 @@ class GameViewModel @Inject constructor(
     }
 
     /** Removes the game from this device only. The copy on RomM is never touched. */
-    fun uninstall() = viewModelScope.launch {
-        val rom = (state.value as? GameUiState.Ready)?.rom ?: return@launch
-        val gone = local.deleteGame(rom.platformSlug, rom.nameKey)
+    internal fun uninstall(confirmed: RemovalTarget) = viewModelScope.launch {
+        val current = (state.value as? GameUiState.Ready)?.rom
+        val generation = local.rootGeneration
+        val gone = confirmed.rowsFor(current).count { local.deleteEntry(it, generation) }
         toaster.show(
             if (gone > 0) context.getString(R.string.uninstall_done) else context.getString(R.string.uninstall_failed),
             isError = gone == 0,
@@ -156,9 +179,10 @@ class GameViewModel @Inject constructor(
 @Composable
 fun GameDetailScreen(romId: Int, onBack: () -> Unit, onOpenGame: (Int) -> Unit, onOpenDownloads: () -> Unit) {
     val vm: GameViewModel = hiltViewModel()
-    var confirmUninstall by remember { mutableStateOf<Rom?>(null) }
+    var confirmUninstall by remember { mutableStateOf<RemovalTarget?>(null) }
     val state by vm.state.collectAsStateWithLifecycle()
-    val installedNames by vm.installedNames.collectAsStateWithLifecycle()
+    val files by vm.installedFiles.collectAsStateWithLifecycle()
+    val installedNames = remember(files) { files.map { it.fileName } }
     val progress by vm.progress.collectAsStateWithLifecycle()
     val pending by vm.enqueue.pending.collectAsStateWithLifecycle()
     val redownload by vm.enqueue.confirmRedownload.collectAsStateWithLifecycle()
@@ -176,9 +200,10 @@ fun GameDetailScreen(romId: Int, onBack: () -> Unit, onOpenGame: (Int) -> Unit, 
                     rom = s.rom,
                     installedNames = installedNames,
                     progress = progress,
-                    horizontal = layout.isShort || layout.widthDp >= 600,
+                    horizontal = layout.isShort || layout.widthDp >= 600 ||
+                        (RommTheme.isPopo && layout.shape == ScreenShape.SQUARE && layout.widthDp >= 400),
                     onDownload = { vm.download() },
-                    onUninstall = { confirmUninstall = s.rom },
+                    onUninstall = { confirmUninstall = RemovalTarget(s.rom, files.toList()) },
                     onOpenGame = onOpenGame,
                 )
             }
@@ -201,8 +226,8 @@ fun GameDetailScreen(romId: Int, onBack: () -> Unit, onOpenGame: (Int) -> Unit, 
     redownload?.let { request ->
         RedownloadDialog(target = request.target, onConfirm = { vm.viewModelScope.launch { vm.enqueue.confirmRedownload() } }, onDismiss = vm.enqueue::dismissRedownload)
     }
-    confirmUninstall?.let { rom ->
-        UninstallDialog(rom = rom, onConfirm = { confirmUninstall = null; vm.uninstall() }, onDismiss = { confirmUninstall = null })
+    confirmUninstall?.let { target ->
+        UninstallDialog(rom = target.rom, onConfirm = { confirmUninstall = null; vm.uninstall(target) }, onDismiss = { confirmUninstall = null })
     }
 }
 
@@ -232,8 +257,11 @@ private fun DetailBody(
 ) {
     val layout = RommTheme.layout
     val scroll = rememberScrollState()
+    val popo = RommTheme.isPopo
     val cover: @Composable () -> Unit = {
-        Box(Modifier.widthIn(max = 260.dp).fillMaxWidth().aspectRatio(1f / 1.4f)) {
+        if (popo) {
+            PopoCover(rom)
+        } else Box(Modifier.widthIn(max = 260.dp).fillMaxWidth().aspectRatio(1f / 1.4f)) {
             CoverImage(rom.coverLarge ?: rom.coverSmall, rom.name, Modifier.fillMaxSize())
             rom.regionBadge?.let { Badge(it, Modifier.align(Alignment.TopStart).padding(6.dp)) }
         }
@@ -242,10 +270,22 @@ private fun DetailBody(
         InfoColumn(rom, installedNames, progress, onDownload, onUninstall, onOpenGame)
     }
     if (horizontal) {
-        Row(Modifier.fillMaxSize().padding(layout.padding)) {
-            Column(Modifier.width(if (layout.isShort) 150.dp else 220.dp).fillMaxHeight()) { cover() }
-            Spacer(Modifier.width(16.dp))
-            Column(Modifier.weight(1f).fillMaxHeight().verticalScroll(scroll).rightStickScroll(scroll)) { info() }
+        BoxWithConstraints(Modifier.fillMaxSize().padding(layout.padding)) {
+            // Reserve a legible information column and keep the sleeve on screen.
+            val sleeveWidth = when {
+                popo -> minOf(260.dp, maxHeight / 1.53f, maxWidth*.44f,
+                    (maxWidth - 244.dp).coerceAtLeast(maxWidth*.36f))
+                layout.isShort -> 150.dp
+                else -> 220.dp
+            }
+            Row(Modifier.fillMaxSize()) {
+                Column(
+                    Modifier.width(sleeveWidth).fillMaxHeight(),
+                    horizontalAlignment = if (popo) Alignment.CenterHorizontally else Alignment.Start,
+                ) { cover() }
+                Spacer(Modifier.width(if (popo && layout.isCompact) 10.dp else 16.dp))
+                Column(Modifier.weight(1f).fillMaxHeight().verticalScroll(scroll).rightStickScroll(scroll)) { info() }
+            }
         }
     } else {
         Column(Modifier.fillMaxSize().verticalScroll(scroll).rightStickScroll(scroll).padding(layout.padding), horizontalAlignment = Alignment.CenterHorizontally) {
@@ -266,6 +306,7 @@ private fun InfoColumn(
     onOpenGame: (Int) -> Unit,
 ) {
     val colors = RommTheme.colors
+    val popo = RommTheme.isPopo
     val downloadFr = remember { FocusRequester() }
     // requestFocus() does not report failure, it just quietly does nothing while the screen is
     // still laying out - which is why the action button used to sit there looking exactly like a
@@ -283,7 +324,8 @@ private fun InfoColumn(
         }
     }
 
-    Text(rom.name, style = MaterialTheme.typography.headlineSmall)
+    val titleStyle = if (popo && RommTheme.layout.isShort) MaterialTheme.typography.titleLarge else MaterialTheme.typography.headlineSmall
+    Text(rom.name, style = titleStyle)
     Spacer(Modifier.height(4.dp))
     val meta = buildList {
         add(rom.platformName)
@@ -291,7 +333,7 @@ private fun InfoColumn(
         rom.rating?.takeIf { it > 0 }?.let { add("★ ${"%.1f".format(if (it > 10) it / 10.0 else it)}") }
         if (rom.sizeBytes > 0) add(Format.bytes(rom.sizeBytes))
     }
-    Text(meta.joinToString(" · "), style = MaterialTheme.typography.bodyMedium, color = colors.onSurfaceMuted)
+    Text(meta.joinToString(" · "), style = MaterialTheme.typography.bodyMedium, color = if (popo) colors.primaryLighten else colors.onSurfaceMuted)
     if (rom.genres.isNotEmpty() || rom.companies.isNotEmpty()) {
         Spacer(Modifier.height(2.dp))
         Text((rom.genres + rom.companies).joinToString(" · "), style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceMuted, maxLines = 2, overflow = TextOverflow.Ellipsis)
@@ -324,27 +366,41 @@ private fun InfoColumn(
                 // is what the user came for.
                 Button(
                     onClick = onUninstall,
-                    colors = ButtonDefaults.buttonColors(containerColor = colors.red, contentColor = Color.White),
-                    modifier = Modifier.focusRequester(downloadFr).onFocusChanged { actionFocused = it.isFocused }.gamepadFocusRing(PillShape),
+                    shape = rommActionShape(),
+                    colors = ButtonDefaults.buttonColors(containerColor = colors.red, contentColor = if (popo) colors.background else Color.White),
+                    modifier = Modifier.focusRequester(downloadFr).onFocusChanged { actionFocused = it.isFocused }.gamepadFocusRing(rommActionShape()),
                 ) {
                     Icon(Icons.Rounded.DeleteOutline, null, modifier = Modifier.size(18.dp))
                     Spacer(Modifier.width(6.dp))
                     Text(stringResource(R.string.action_uninstall))
                 }
-                TextButton(onClick = onDownload, modifier = Modifier.gamepadFocusRing(PillShape)) {
+                TextButton(onClick = onDownload, modifier = Modifier.gamepadFocusRing(rommActionShape())) {
                     Text(stringResource(R.string.action_download_again))
                 }
             }
-            else -> Button(onClick = onDownload, modifier = Modifier.focusRequester(downloadFr).onFocusChanged { actionFocused = it.isFocused }.gamepadFocusRing(PillShape)) {
+            else -> Button(onClick = onDownload, shape = rommActionShape(), modifier = Modifier.focusRequester(downloadFr).onFocusChanged { actionFocused = it.isFocused }.gamepadFocusRing(rommActionShape())) {
                 Icon(Icons.Rounded.Download, null, modifier = Modifier.size(18.dp))
                 Spacer(Modifier.width(6.dp))
                 Text(stringResource(R.string.action_download))
             }
         }
     }
-    Spacer(Modifier.height(6.dp))
-    val fileName = installedNames.singleOrNull() ?: rom.originalFileName() ?: rom.fsName
-    Text(fileName, style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceMuted)
+    if (popo && progress != null && progress.total > 0 &&
+        (progress.state == DownloadState.DOWNLOADING || progress.state == DownloadState.EXTRACTING || progress.state == DownloadState.PAUSED)
+    ) {
+        PopoTransfer(progress.percent, paused = progress.state == DownloadState.PAUSED, modifier = Modifier.padding(top = 4.dp))
+    }
+    Spacer(Modifier.height(if (popo) 11.dp else 6.dp))
+    val filename = installedNames.singleOrNull() ?: rom.originalFileName() ?: rom.fsName
+    if (popo) {
+        Row(verticalAlignment = Alignment.Top) {
+            Icon(PopoIcons.Memory, null, tint = colors.primaryLighten, modifier = Modifier.size(16.dp))
+            Spacer(Modifier.width(6.dp))
+            Text(filename, style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceMuted)
+        }
+    } else {
+        Text(filename, style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceMuted)
+    }
     if (rom.hasMultipleFiles) {
         Text(stringResource(R.string.detail_multi_file, rom.files.size), style = MaterialTheme.typography.bodySmall, color = colors.accent)
     }
@@ -361,7 +417,7 @@ private fun InfoColumn(
             Row(
                 Modifier
                     .fillMaxWidth()
-                    .gamepadFocusRing(MaterialTheme.shapes.small)
+                    .then(if (popo) Modifier.gamepadFocusRow(MaterialTheme.shapes.small) else Modifier.gamepadFocusRing(MaterialTheme.shapes.small))
                     .clip(MaterialTheme.shapes.small)
                     .clickable { onOpenGame(s.id) }
                     .padding(vertical = 8.dp, horizontal = 6.dp),

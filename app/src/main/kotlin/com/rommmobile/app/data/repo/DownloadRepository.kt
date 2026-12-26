@@ -7,6 +7,8 @@ import com.rommmobile.app.data.db.DownloadDao
 import com.rommmobile.app.data.db.DownloadEntity
 import com.rommmobile.app.data.db.DownloadKind
 import com.rommmobile.app.data.db.DownloadState
+import com.rommmobile.app.data.db.ReplacementTicket
+import com.rommmobile.app.data.db.OpenDownloadRow
 import com.rommmobile.app.data.mapping.MappingRepository
 import com.rommmobile.app.data.mapping.Resolution
 import com.rommmobile.app.data.prefs.SettingsStore
@@ -15,11 +17,11 @@ import com.rommmobile.app.feature.downloads.engine.DownloadProgress
 import kotlinx.coroutines.Dispatchers
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
+import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.first
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -50,8 +52,9 @@ class DownloadRepository @Inject constructor(
 ) {
     val progress: StateFlow<Map<Long, DownloadProgress>> get() = engine.progress
     fun observeAll(): Flow<List<DownloadEntity>> = dao.observeAll()
-    fun observeOpen(): Flow<List<DownloadEntity>> = dao.observeOpen()
-    fun observeOpenForRom(romId: Int): Flow<List<DownloadEntity>> = dao.observeOpenForRom(romId)
+    fun observeOpen(): Flow<List<OpenDownloadRow>> = dao.observeOpen()
+    fun observeOpenCount(): Flow<Int> = dao.observeOpenCount()
+    fun observeOpenForRom(romId: Int): Flow<List<OpenDownloadRow>> = dao.observeOpenForRom(romId)
     suspend fun recent(limit: Int) = dao.recent(limit)
 
 
@@ -75,7 +78,7 @@ class DownloadRepository @Inject constructor(
     }
 
     private suspend fun enqueueResolved(rom: Rom, approved: RomReplacement?): EnqueueResult {
-        if (dao.observeOpenForRom(rom.id).first().isNotEmpty()) return EnqueueResult.AlreadyQueued
+        if (dao.hasOpenForRom(rom.id)) return EnqueueResult.AlreadyQueued
         val platform = platforms.byId(rom.platformId) ?: Platform(rom.platformId, rom.platformSlug, rom.platformSlug, rom.platformName, 0, 0, 0)
         val relDir = when (val res = mapping.resolve(platform)) {
             is Resolution.Resolved -> res.mapping.relDir
@@ -125,13 +128,15 @@ class DownloadRepository @Inject constructor(
         if (dao.hasOpenTarget(targetRelDir, fileName)) return EnqueueResult.NameTaken
         if (!extract && approved == null && withContext(Dispatchers.IO) { gateway.exists(targetRelDir, fileName) })
             return EnqueueResult.NameTaken
+        val now = System.currentTimeMillis()
+        if (approved != null && !localLibrary.saveApproval(gateway, slug, rom.nameKey, fileName, approved,
+                ReplacementTicket(rom.id, now))) return EnqueueResult.CheckLocalFiles
         // A completed queue row can outlive a file deleted from the device.
         dao.byRomAndName(rom.id, fileName)?.let { dao.delete(it.id) }
         // Relative on purpose: the host is resolved when the download actually runs, so a queue
         // built on the LAN still works after the app falls back to the remote address.
         val url = "api/roms/${rom.id}/content/" + java.net.URLEncoder.encode(rom.fsName, "UTF-8").replace("+", "%20")
 
-        val now = System.currentTimeMillis()
         // Two fast presses race on the (romId, fileName) unique index: treat the loser as
         // "already queued" instead of crashing the caller.
         val id = try {
@@ -183,20 +188,17 @@ class DownloadRepository @Inject constructor(
         val s = settings.snapshot()
         val root = s.storageRoot as? StorageRoot.Direct ?: return EnqueueResult.NoRoot
         val biosDir = s.biosPath?.takeIf { it.isNotBlank() } ?: (root.path.substringBeforeLast('/') + "/RetroArch/system")
-        dao.byRomAndName(-firmwareId, fileName)?.let { if (!it.state.isTerminal) return EnqueueResult.AlreadyQueued else dao.delete(it.id) }
-        if (java.io.File(biosDir, fileName).exists()) return EnqueueResult.AlreadyPresent
         val url = "api/firmware/$firmwareId/content/" + java.net.URLEncoder.encode(fileName, "UTF-8").replace("+", "%20")
         val now = System.currentTimeMillis()
-        val id = dao.insert(
-            DownloadEntity(
-                kind = DownloadKind.FIRMWARE, romId = -firmwareId, title = fileName, platformSlug = "bios", platformName = platformName,
-                fileName = fileName, url = url, targetRelDir = "abs:$biosDir/$fileName", extract = false, totalBytes = sizeBytes,
-                downloadedBytes = 0, state = DownloadState.PENDING, error = null, attempt = 0, priority = 1, notBefore = 0,
-                md5 = md5, sha1 = sha1, crc = crc, coverSmallPath = null, resultPath = null, createdAt = now, updatedAt = now, completedAt = null,
-            )
+        val row = DownloadEntity(
+            kind = DownloadKind.FIRMWARE, romId = -firmwareId, title = fileName, platformSlug = "bios", platformName = platformName,
+            fileName = fileName, url = url, targetRelDir = "abs:$biosDir/$fileName", extract = false, totalBytes = sizeBytes,
+            downloadedBytes = 0, state = DownloadState.PENDING, error = null, attempt = 0, priority = 1, notBefore = 0,
+            md5 = md5, sha1 = sha1, crc = crc, coverSmallPath = null, resultPath = null, createdAt = now, updatedAt = now, completedAt = null,
         )
-        engine.kick()
-        return EnqueueResult.Enqueued(id, biosDir)
+        val result = dao.enqueueFirmwareIfAbsent(engine.queueLock, biosDir, row)
+        if (result is EnqueueResult.Enqueued) engine.kick()
+        return result
     }
 
     fun pause(id: Long) = engine.pause(id)
@@ -212,4 +214,26 @@ class DownloadRepository @Inject constructor(
 
     private fun sanitizeFolder(name: String): String =
         name.replace(Regex("[\\\\/:*?\"<>|]"), "_").trim().trimEnd('.').ifEmpty { "game" }
+}
+
+/** The firmware target already contains this leaf name. A path would be resolved twice. */
+internal fun isFirmwareFileName(name: String): Boolean =
+    name.isNotBlank() && name != "." && name != ".." && '/' !in name && '\\' !in name && '\u0000' !in name
+
+/** Multiple systems can reference the same BIOS under different server IDs. */
+internal suspend fun DownloadDao.enqueueFirmwareIfAbsent(
+    queueLock: Mutex, biosDir: String, row: DownloadEntity,
+): EnqueueResult = queueLock.withLock {
+    if (!isFirmwareFileName(row.fileName)) return EnqueueResult.MissingName
+    val previous = byRomAndName(row.romId, row.fileName)
+    if (previous?.state?.isTerminal == false || hasOpenTarget(row.targetRelDir, row.fileName))
+        return EnqueueResult.AlreadyQueued
+    if (withContext(Dispatchers.IO) { java.io.File(biosDir, row.fileName).exists() })
+        return EnqueueResult.AlreadyPresent
+    if (previous != null) delete(previous.id)
+    try {
+        EnqueueResult.Enqueued(insert(row), biosDir)
+    } catch (_: android.database.sqlite.SQLiteConstraintException) {
+        EnqueueResult.AlreadyQueued
+    }
 }

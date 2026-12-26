@@ -1,0 +1,30 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="popo_ob_guide">Guida di Johnny Silverpaw</string>
+    <string name="popo_ob_name">JOHNNY SILVERPAW</string>
+    <string name="popo_ob_touch_title">Comandi touch</string>
+    <string name="popo_ob_device">Codice QR</string>
+    <string name="popo_ob_controls_touch">Sveglia, samurai. Tocca Avanti, ti porto a Night City.</string>
+    <string name="popo_ob_controls_pad">Mappa i tasti, samurai. A me hanno dato una zampa di cromo e zero pollici.</string>
+    <string name="popo_ob_controls_ok">Il pad è accordato. Premi Avanti e troviamo il server.</string>
+    <string name="popo_ob_server">Inserisci l’indirizzo di RomM. Indica anche la porta, se serve.</string>
+    <string name="popo_ob_server_ok">Il server risponde. Le corpo possono attaccarsi. Premi Avanti.</string>
+    <string name="popo_ob_server_error">Controlla indirizzo, porta e connessione. Poi riproviamo.</string>
+    <string name="popo_ob_auth_device">Inquadra il QR con il telefono e conferma l’accesso.</string>
+    <string name="popo_ob_auth_password">Inserisci nome utente e password di RomM, poi scegli Accedi.</string>
+    <string name="popo_ob_auth_token">Incolla il token creato in RomM. Lo riconosci da rmm_.</string>
+    <string name="popo_ob_auth_error">Riprova o scegli un altro modo per accedere.</string>
+    <string name="popo_ob_auth_ok">Siamo dentro, samurai. Premi Avanti e scegli il launcher.</string>
+    <string name="popo_ob_launcher">Chi apre le porte della sala giochi? Scegli il launcher.</string>
+    <string name="popo_ob_storage">Indicami la cartella ROM del launcher. Alle sottocartelle penso io.</string>
+    <string name="popo_ob_storage_ok">Cartella pronta. Premi Avanti, samurai.</string>
+    <string name="popo_ob_storage_error">Controlla i permessi o scegli un’altra cartella.</string>
+    <string name="popo_ob_names">Decidi tu i nomi dei file. Io terrei gli originali.</string>
+    <string name="popo_ob_summary_scanning">Un attimo, sto cercando le cartelle dei giochi.</string>
+    <string name="popo_ob_summary">Controlla le cartelle e premi Fine. Il palco è tuo, samurai.</string>
+    <string name="popo_ob_permission">Apri i permessi di Android, poi torna qui per scegliere la cartella.</string>
+    <string name="popo_ob_controls_later">Puoi riprovare o premere Avanti. Ritrovi i comandi nelle Impostazioni.</string>
+    <string name="popo_ob_pad_found">Gamepad rilevato</string>
+    <string name="popo_ob_pad_ready">Gamepad configurato</string>
+    <string name="popo_ob_hide_map">Nascondi mappatura</string>
+</resources>

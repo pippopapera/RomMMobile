@@ -1,6 +1,8 @@
 package com.rommmobile.app.feature.downloads
 
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -9,7 +11,6 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -28,7 +29,7 @@ import com.rommmobile.app.core.design.RommDialog
 import com.rommmobile.app.core.design.RommTheme
 import com.rommmobile.app.core.design.gamepadFocusRing
 import com.rommmobile.app.core.design.gamepadFocusRow
-import com.rommmobile.app.core.design.gamepadTextField
+import com.rommmobile.app.feature.search.DeckField
 import com.rommmobile.app.data.mapping.Resolution
 import com.rommmobile.app.data.repo.RomReplacement
 
@@ -50,19 +51,18 @@ fun FolderDialog(
                 confirmText = stringResource(R.string.folder_create_confirm),
                 onConfirm = { onCreate(name) },
             ) {
-                Column {
+                Column(Modifier.verticalScroll(rememberScrollState())) {
                     Text(stringResource(R.string.folder_create_body, name), style = MaterialTheme.typography.bodyMedium)
                     if (!res.supportedByLauncher) {
                         Spacer(Modifier.height(8.dp))
                         Text(stringResource(R.string.folder_create_unsupported), style = MaterialTheme.typography.bodySmall, color = colors.accent)
                     }
                     Spacer(Modifier.height(12.dp))
-                    OutlinedTextField(
+                    DeckField(
                         value = name,
                         onValueChange = { name = it.replace(Regex("[\\\\/:*?\"<>|]"), "") },
-                        singleLine = true,
-                        label = { Text(stringResource(R.string.folder_name_label)) },
-                        modifier = Modifier.fillMaxWidth().gamepadTextField(MaterialTheme.shapes.small),
+                        title = stringResource(R.string.folder_name_label),
+                        modifier = Modifier.fillMaxWidth(),
                     )
                 }
             }

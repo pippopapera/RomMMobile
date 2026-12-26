@@ -117,11 +117,19 @@ class GamepadBus @Inject constructor(@ApplicationScope private val scope: Corout
         clearHeld()
     }
 
-    /** True when the event was taken by a recorder and must go nowhere else. */
+    // A held skip press can outlast the glitch. Keep its repeats and release
+    // out of the first focused control even after the capture is disposed.
+    private val capturedKeys = HashSet<Int>()
+
     fun offerToCapture(event: KeyEvent): Boolean {
-        val sink = capture ?: return false
-        sink(event)
-        return true
+        val sink = capture
+        val code = event.keyCode
+        if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0) {
+            if (sink == null) capturedKeys.remove(code) else capturedKeys.add(code)
+        }
+        val alreadyCaptured = if (event.action == KeyEvent.ACTION_UP) capturedKeys.remove(code) else code in capturedKeys
+        sink?.invoke(event)
+        return sink != null || alreadyCaptured
     }
 
     private fun clearHeld() {
