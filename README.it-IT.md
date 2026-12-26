@@ -27,7 +27,7 @@ Al primo avvio l'app chiede quale preferisci. Puoi cambiare quando vuoi in **Imp
 | Avvio | Subito ai tuoi giochi | Terminale e filmato introduttivo, a ogni avvio |
 | Tema | Scuro, chiaro o come il sistema | Il suo: pixel art, neon e personaggi animati |
 | Icona | Originale | Alternativa |
-| Scrittura | Tastiera di Android; quella per il pad quando cerchi dentro una cartella | Tastiera a schermo pensata per il pad |
+| Scrittura | Tastiera interna per pad e touch | Stessi comandi con tastiera in pixel art |
 
 Sul terminale premi START per cominciare; durante il filmato, A lo salta. Dall'altra parte trovi Popo e Johnny Silverpaw, un gatto con una zampa cromata che compare anche come engramma e ha sempre qualcosa da dire. Non ha mai imparato a duellare a insulti, ma ci sta lavorando.
 
@@ -115,7 +115,7 @@ Stack: Kotlin 2.3, Jetpack Compose, Hilt, Room, Paging 3, DataStore, Coil 3, OkH
 
 ## Stato
 
-Versione **1.0.8**, in sviluppo attivo. Sono disponibili libreria, giochi installati, download, associazione delle cartelle, firmware, navigazione da pad e i due stili. Restano da implementare la scrittura di `gamelist.xml` per il frontend e la sincronizzazione di collezioni e salvataggi.
+Versione **1.0.9**, in sviluppo attivo. Sono disponibili libreria, giochi installati, download, associazione delle cartelle, firmware, navigazione da pad e tastiera interna in entrambi gli stili. Restano da implementare la scrittura di `gamelist.xml` per il frontend e la sincronizzazione di collezioni e salvataggi.
 
 Segnalazioni e proposte: apri una issue su questo repository. Se vedi una scimmia a tre teste dietro di te, allega uno screenshot.
 

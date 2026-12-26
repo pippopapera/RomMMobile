@@ -10,6 +10,8 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.VideogameAsset
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -21,8 +23,9 @@ import androidx.lifecycle.lifecycleScope
 import com.rommmobile.app.R
 import com.rommmobile.app.core.design.*
 import com.rommmobile.app.core.input.*
-import com.rommmobile.app.feature.search.PopoSearchPanel
+import com.rommmobile.app.feature.search.ClassicSuggestions
 import com.rommmobile.app.feature.search.PopoSuggestions
+import com.rommmobile.app.feature.search.SearchPanel
 
 /** Offline debug fixture: runs the same Compose panel and controller translation as the Search tab. */
 class PopoDeckQaActivity : ComponentActivity() {
@@ -30,13 +33,21 @@ class PopoDeckQaActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
-        androidx.core.view.WindowCompat.getInsetsController(window, window.decorView).isAppearanceLightStatusBars = false
+        val theme = when (intent.getStringExtra("theme")) {
+            "light" -> ThemeMode.LIGHT
+            "dark" -> ThemeMode.DARK
+            else -> ThemeMode.POPO
+        }
+        androidx.core.view.WindowCompat.getInsetsController(window, window.decorView).apply {
+            isAppearanceLightStatusBars = theme == ThemeMode.LIGHT
+            isAppearanceLightNavigationBars = theme == ThemeMode.LIGHT
+        }
         window.addFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         setContent {
-            RommTheme(ThemeMode.POPO) {
+            RommTheme(theme) {
                 CompositionLocalProvider(LocalGamepad provides bus) {
                     Box(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing)) {
-                        PopoBackdrop()
+                        if (RommTheme.isPopo) PopoBackdrop()
                         Fixture()
                     }
                 }
@@ -55,17 +66,21 @@ class PopoDeckQaActivity : ComponentActivity() {
         val results = games.flatMap { game -> listOf(game, "$game II", "$game III") }.filter { it.contains(query.trim(), true) }
         Column(Modifier.fillMaxSize()) {
             Box(Modifier.weight(1f)) {
-                PopoSearchPanel(query, { query = it }, { recent.remove(it); recent.add(0, it) }, { shown = it }) { _, close ->
+                SearchPanel(query, { query = it }, { recent.remove(it); recent.add(0, it) }, { shown = it }) { open, close ->
                     if (query.trim().length < 2) {
-                        PopoSuggestions(query, recent, { query = it; close() }, { recent.remove(it) })
+                        val choose: (String) -> Unit = { query = it; close() }
+                        val remove: (String) -> Unit = { recent.remove(it) }
+                        if (RommTheme.isPopo) PopoSuggestions(query, recent, choose, remove)
+                        else ClassicSuggestions(query, recent, open, choose, remove)
                     } else {
                         Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 12.dp, vertical = 7.dp)) {
                             if (results.isEmpty()) Text(stringResource(R.string.search_no_results, query))
                             results.forEachIndexed { index, title ->
                                 Row(Modifier.fillMaxWidth().height(47.dp)
-                                    .background(if (index == 0) Color(0xFF173349) else Color.Transparent)
+                                    .background(if (index == 0) RommTheme.colors.surface else Color.Transparent)
                                     .clickable { close() }.padding(horizontal = 10.dp), verticalAlignment = Alignment.CenterVertically) {
-                                    Icon(PopoIcons.Installed, null, Modifier.size(19.dp), tint = RommTheme.colors.primaryLighten)
+                                    Icon(if (RommTheme.isPopo) PopoIcons.Installed else Icons.Rounded.VideogameAsset,
+                                        null, Modifier.size(19.dp), tint = RommTheme.colors.primaryLighten)
                                     Spacer(Modifier.width(10.dp))
                                     Text(title, style = MaterialTheme.typography.titleSmall)
                                     Spacer(Modifier.weight(1f))
@@ -77,9 +92,7 @@ class PopoDeckQaActivity : ComponentActivity() {
                 }
             }
             if (!shown) Row(Modifier.fillMaxWidth().height(62.dp).background(RommTheme.colors.surface), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.Center) {
-                Icon(PopoIcons.Paw, null, tint = RommTheme.colors.primaryLighten)
-                Spacer(Modifier.width(9.dp))
-                Text("POPO 2077   /   TEST OFFLINE", style = MaterialTheme.typography.labelLarge)
+                Text("TEST OFFLINE", style = MaterialTheme.typography.labelLarge)
             }
         }
     }

@@ -8,7 +8,7 @@ import kotlinx.coroutines.delay
 
 /** Shared key handling for global search, folder filters and the form editor. */
 @Stable
-internal class Keyboard(text: String, val form: Boolean, startOpen: Boolean) {
+internal class Keyboard(text: String, val form: Boolean, startOpen: Boolean, private val address: Boolean = false) {
     var open by mutableStateOf(startOpen)
     var buffer by mutableStateOf(DeckText(text))
         private set
@@ -45,6 +45,7 @@ internal class Keyboard(text: String, val form: Boolean, startOpen: Boolean) {
     fun openDeck(pad: Boolean) {
         this.pad = pad
         if (!open) {
+            if (address) page = addressPage(buffer.text)
             open = true
             onOpen()
         }
@@ -65,7 +66,7 @@ internal class Keyboard(text: String, val form: Boolean, startOpen: Boolean) {
     var line by mutableIntStateOf(0)
     var x by mutableFloatStateOf(1f)
     var pendingCloseCode: Int? = null
-    val rows by derivedStateOf { deckRows(page) }
+    val rows by derivedStateOf { deckRows(page, address) }
     val selected get() = rows[line].nearest(x)
 
     fun move(dx: Int, dy: Int) {
@@ -92,6 +93,8 @@ internal class Keyboard(text: String, val form: Boolean, startOpen: Boolean) {
     }
 
     private fun dismiss() {
+        // Keep edits but drop any cursor selection when reopening the same field.
+        if (form) buffer = DeckText(buffer.text)
         tool = -1
         pendingCloseCode = null
         open = false
@@ -141,9 +144,12 @@ internal class Keyboard(text: String, val form: Boolean, startOpen: Boolean) {
             return false
         }
         if (form && (code == KeyEvent.KEYCODE_MOVE_HOME || code == KeyEvent.KEYCODE_MOVE_END || code == KeyEvent.KEYCODE_FORWARD_DEL)) {
-            if (down) when (code) {
-                KeyEvent.KEYCODE_FORWARD_DEL -> update(buffer.erase(true))
-                else -> place(if (code == KeyEvent.KEYCODE_MOVE_HOME) 0 else buffer.text.length)
+            if (down) {
+                openDeck(false)
+                when (code) {
+                    KeyEvent.KEYCODE_FORWARD_DEL -> update(buffer.erase(true))
+                    else -> place(if (code == KeyEvent.KEYCODE_MOVE_HOME) 0 else buffer.text.length)
+                }
             }
             return true
         }
@@ -208,11 +214,12 @@ internal fun rememberDeck(
     onText: (String) -> Unit,
     form: Boolean = false,
     startOpen: Boolean = true,
+    address: Boolean = false,
     onOpen: () -> Unit = {},
     onClose: (Boolean) -> Unit,
 ): Keyboard {
     val context = LocalContext.current
-    val kb = remember { Keyboard(text, form, startOpen) }
+    val kb = remember(form, address) { Keyboard(text, form, startOpen, address) }
     // A folder may reject an illegal character without changing its own state.
     val needsSync = kb.buffer.text != text
     SideEffect {

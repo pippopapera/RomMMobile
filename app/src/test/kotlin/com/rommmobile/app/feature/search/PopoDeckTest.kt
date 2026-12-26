@@ -110,6 +110,72 @@ class PopoDeckTest {
         for (command in commands) activate(rows.flatten().single { it.command == command })
     }
 
+    @Test fun classicAddressStartsWithDigitsForLanAndLettersForDomains() {
+        val kb = Keyboard("http://", form = true, startOpen = false, address = true)
+        kb.openDeck(true)
+        assertEquals(DeckPage.NUMBERS, kb.page)
+        for (c in "192.168.1.7:8080/") kb.tap(c.toString())
+        assertEquals("http://192.168.1.7:8080/", kb.buffer.text)
+        kb.tap("hide")
+        kb.openDeck(true)
+        assertEquals(DeckPage.NUMBERS, kb.page)
+        kb.close()
+        kb.sync("https://romm.example")
+        kb.openDeck(false)
+        assertEquals(DeckPage.LETTERS, kb.page)
+        assertEquals(DeckPage.LETTERS, addressPage(""))
+        assertEquals(DeckPage.LETTERS, addressPage("https://"))
+    }
+
+    @Test fun addressLayoutKeepsEveryCharacterAndPadTarget() {
+        for (page in DeckPage.entries) {
+            val rows = deckRows(page, address = true)
+            val original = deckRows(page)
+            assertEquals(original.flatten().map { it.command }.sorted(), rows.flatten().map { it.command }.sorted())
+            for ((i, row) in rows.withIndex()) {
+                assertEquals(original[i].map { it.center }, row.map { it.center })
+                for (key in row) assertEquals(key, row.nearest(key.center))
+            }
+        }
+    }
+
+    @Test fun reopeningFormRetainsEditsButDropsSelectionAndToolFocus() {
+        val kb = Keyboard("http://", form = true, startOpen = false)
+        kb.openDeck(true)
+        assertEquals(DeckPage.LETTERS, kb.page)
+        kb.tap("a")
+        kb.move(0, -1)
+        kb.toolAction(2)
+        assertTrue(kb.buffer.all)
+        kb.close()
+        kb.openDeck(true)
+        assertEquals(-1, kb.tool)
+        assertFalse(kb.buffer.all)
+        kb.tap("b")
+        assertEquals("http://ab", kb.buffer.text)
+    }
+
+    @Test fun searchOnlyOpensOnDemandAndSubmitsOnce() {
+        val kb = Keyboard("", form = false, startOpen = false)
+        var opened = 0
+        val closed = mutableListOf<Boolean>()
+        kb.onOpen = { opened++ }
+        kb.onClose = { closed.add(it) }
+        assertFalse(kb.open)
+        kb.openDeck(true)
+        kb.tap("a", "f")
+        kb.openDeck(false)
+        kb.tap("search")
+        assertEquals(1, opened)
+        assertEquals(listOf(true), closed)
+        assertFalse(kb.open)
+        assertEquals("af", kb.buffer.text)
+        kb.openDeck(true)
+        kb.tap("hide")
+        assertEquals(listOf(true, false), closed)
+        assertEquals("af", kb.buffer.text)
+    }
+
     @Test fun capsLockStaysOnUntilExplicitlyToggledOff() {
         for (form in listOf(false, true)) {
             val k = Keyboard("", form = form, startOpen = true)

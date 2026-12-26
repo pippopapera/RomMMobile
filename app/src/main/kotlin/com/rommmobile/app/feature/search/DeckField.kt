@@ -3,15 +3,12 @@ package com.rommmobile.app.feature.search
 import androidx.compose.foundation.*
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.text.KeyboardActions
-import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.*
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowLeft
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -21,25 +18,13 @@ import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.focus.*
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.InputMode
-import androidx.compose.ui.input.key.Key
-import androidx.compose.ui.input.key.KeyEventType
-import androidx.compose.ui.input.key.key
-import androidx.compose.ui.input.key.onInterceptKeyBeforeSoftKeyboard
 import androidx.compose.ui.input.key.onPreviewKeyEvent
-import androidx.compose.ui.input.key.type
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalInputModeManager
-import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.*
 import androidx.compose.ui.text.TextLayoutResult
-import androidx.compose.ui.text.TextRange
-import androidx.compose.ui.text.input.ImeAction
-import androidx.compose.ui.text.input.KeyboardType
-import androidx.compose.ui.text.input.PasswordVisualTransformation
-import androidx.compose.ui.text.input.TextFieldValue
-import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -49,12 +34,10 @@ import com.rommmobile.app.R
 import com.rommmobile.app.core.design.DialogPadRemap
 import com.rommmobile.app.core.design.LocalScreenMargin
 import com.rommmobile.app.core.design.RommTheme
-import com.rommmobile.app.core.input.LocalGamepad
-import com.rommmobile.app.core.input.LogicalButton
 import com.rommmobile.app.core.input.ModalScope
 import com.rommmobile.app.core.input.rememberHasGamepad
 
-/** Keep Android's editor in the classic UI. Only the deck owns a separate editing window. */
+/** The field takes focus without opening an IME. A, a tap or physical typing opens the editor. */
 @Composable
 internal fun DeckField(
     value: String,
@@ -66,49 +49,23 @@ internal fun DeckField(
     error: String? = null,
     leadingIcon: (@Composable () -> Unit)? = null,
     next: Boolean = false,
-    keyboardType: KeyboardType = KeyboardType.Text,
+    address: Boolean = false,
+    editorStatus: (@Composable () -> Unit)? = null,
     condensed: Boolean = false,
 ) {
-    if (!RommTheme.isPopo) {
-        // Keep the cursor after the prefilled scheme. Never save credentials to a Bundle.
-        var field by remember { mutableStateOf(TextFieldValue(value, TextRange(value.length))) }
-        val hasPad by rememberHasGamepad()
-        val keyboard = LocalSoftwareKeyboardController.current
-        val manager = LocalFocusManager.current
-        OutlinedTextField(
-            value = field.copy(text = value),
-            onValueChange = { edit ->
-                val changed = edit.text != field.text
-                field = edit
-                if (changed) onValueChange(edit.text)
-            },
-            modifier = modifier.nativeFieldKeys(),
-            label = { Text(title) },
-            placeholder = placeholder?.let { hint -> @Composable { Text(hint) } },
-            leadingIcon = leadingIcon,
-            isError = error != null,
-            supportingText = error?.let { message -> @Composable { Text(message) } },
-            singleLine = true,
-            visualTransformation = if (sensitive) PasswordVisualTransformation() else VisualTransformation.None,
-            keyboardOptions = KeyboardOptions(
-                keyboardType = if (sensitive) KeyboardType.Password else keyboardType,
-                imeAction = if (next) ImeAction.Next else ImeAction.Done,
-            ),
-            keyboardActions = KeyboardActions(onDone = {
-                keyboard?.hide()
-                if (hasPad && sensitive) manager.moveFocus(FocusDirection.Down)
-            }),
-        )
-        return
-    }
     val c = RommTheme.colors
     val hasPad by rememberHasGamepad()
     val focus = remember { FocusRequester() }
     val manager = LocalFocusManager.current
     val inputMode = LocalInputModeManager.current
     var focused by remember { mutableStateOf(false) }
-    var editing by remember { mutableStateOf(false) }
+    val classic = !RommTheme.isPopo
     var restore by remember { mutableIntStateOf(0) }
+    // Keep the buffer in memory only. Passwords and tokens must never enter saved state.
+    val kb = rememberDeck(value, onValueChange, form = true, startOpen = false, address = classic && address) { submit ->
+        restore = if (submit && (next || (classic && sensitive))) 2 else 1
+    }
+    val editing = kb.open
     LaunchedEffect(restore) {
         if (restore == 0) return@LaunchedEffect
         if (hasPad || restore == 2) inputMode.requestInputMode(InputMode.Keyboard)
@@ -130,7 +87,8 @@ internal fun DeckField(
             .clip(shape).background(c.surface)
             .border(if (focused || editing) 2.dp else 1.dp, border, shape)
             .semantics { if (sensitive) password() }
-            .clickable(onClickLabel = edit) { editing = true }
+            .onPreviewKeyEvent { !editing && kb.physicalKey(it.nativeKeyEvent) }
+            .clickable(onClickLabel = edit) { kb.openDeck(hasPad) }
             .padding(horizontal = 10.dp, vertical = if (condensed) 1.dp else 5.dp),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
             verticalAlignment = Alignment.CenterVertically) {
@@ -147,61 +105,28 @@ internal fun DeckField(
         if (error != null) Text(error, style = MaterialTheme.typography.bodySmall, color = c.red)
     }
 
-    if (editing) EditorWindow(value, onValueChange, title, sensitive, next) { submit ->
-        editing = false
-        restore = if (submit && next) 2 else 1
-    }
-}
-
-/** A mapped B dismisses the IME first. With the IME hidden it stays a normal Back. */
-@OptIn(ExperimentalLayoutApi::class)
-@Composable
-internal fun Modifier.nativeFieldKeys(): Modifier {
-    val manager = LocalFocusManager.current
-    val keyboard = LocalSoftwareKeyboardController.current
-    val pad = LocalGamepad.current
-    val imeVisible = WindowInsets.isImeVisible
-    return onInterceptKeyBeforeSoftKeyboard { event ->
-        val back = event.key == Key.Back || pad.logicalFor(event.nativeKeyEvent.keyCode) == LogicalButton.B
-        if (imeVisible && back && event.type == KeyEventType.KeyDown) {
-            keyboard?.hide()
-            manager.clearFocus()
-        }
-        imeVisible && back
-    }.onPreviewKeyEvent { event ->
-        if (event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
-        when (event.key) {
-            Key.DirectionDown -> manager.moveFocus(FocusDirection.Down)
-            Key.DirectionUp -> manager.moveFocus(FocusDirection.Up)
-            else -> false
-        }
-    }
+    if (editing) EditorWindow(kb, title, sensitive, next, editorStatus)
 }
 
 private fun mask(text: String, sensitive: Boolean) = if (sensitive) "•".repeat(text.length) else text
 
 @Composable
 private fun EditorWindow(
-    value: String, onValueChange: (String) -> Unit, title: String,
-    sensitive: Boolean, next: Boolean, finish: (Boolean) -> Unit,
+    kb: Keyboard, title: String, sensitive: Boolean, next: Boolean, status: (@Composable () -> Unit)?,
 ) {
     ModalScope()
-    Dialog(onDismissRequest = { finish(false) }, properties = DialogProperties(
+    Dialog(onDismissRequest = { kb.close() }, properties = DialogProperties(
         usePlatformDefaultWidth = false, decorFitsSystemWindows = false,
     )) {
-        DialogPadRemap { finish(false) }
-        val kb = rememberDeck(value, onValueChange, form = true, onClose = finish)
+        DialogPadRemap { kb.close() }
         val focus = remember { FocusRequester() }
-        val hasPad by rememberHasGamepad()
         val c = RommTheme.colors
         val popo = RommTheme.isPopo
         val accent = if (popo) Color(0xFF51F5EA) else c.primary
-        LaunchedEffect(Unit) {
-            kb.pad = hasPad
-            focus.requestFocus()
-        }
+        val shape = if (popo) MaterialTheme.shapes.medium else MaterialTheme.shapes.extraLarge
+        LaunchedEffect(Unit) { focus.requestFocus() }
         BoxWithConstraints(Modifier.fillMaxSize()
-            .clickable(interactionSource = null, indication = null) { finish(false) }
+            .clickable(interactionSource = null, indication = null) { kb.close() }
             .windowInsetsPadding(WindowInsets.safeDrawing).padding(LocalScreenMargin.current)
             .onPreviewKeyEvent { kb.physicalKey(it.nativeKeyEvent) }, contentAlignment = Alignment.BottomCenter) {
             val small = maxHeight < 320.dp
@@ -213,16 +138,20 @@ private fun EditorWindow(
             }
             DeckScale(if (small) 1.2f else 1.35f) {
                 Column(Modifier.widthIn(max = 690.dp).fillMaxWidth()
-                    .clip(MaterialTheme.shapes.medium).background(c.background)
-                    .border(1.dp, accent.copy(alpha = .7f), MaterialTheme.shapes.medium)
+                    .clip(shape).background(c.background)
+                    .border(1.dp, if (popo) accent.copy(alpha = .7f) else c.gray.copy(alpha = .5f), shape)
                     .focusProperties { canFocus = false }
                     .clickable(interactionSource = null, indication = null) {}) {
                     Row(Modifier.fillMaxWidth().height(h).padding(horizontal = 10.dp),
                         verticalAlignment = Alignment.CenterVertically) {
                         Column(Modifier.weight(1f)) {
-                            Text(title, modifier = Modifier.padding(start = 2.dp), color = c.primary,
-                                fontSize = if (small) 13.sp else 16.sp, lineHeight = if (small) 15.sp else 20.sp,
-                                style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            Row(Modifier.fillMaxWidth().padding(horizontal = 2.dp), verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween) {
+                                Text(title, color = c.primary,
+                                    fontSize = if (small) 13.sp else 16.sp, lineHeight = if (small) 15.sp else 20.sp,
+                                    style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                if (status != null) Box(Modifier.padding(start = 8.dp)) { status() }
+                            }
                             EditorLine(kb, sensitive, small, accent)
                         }
                         if (popo) PopoNetrunner(Modifier.padding(start = 5.dp).size(h), true, kb.stroke)

@@ -50,6 +50,7 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import com.rommmobile.app.core.design.RommIcon as Icon
 import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.LocalTextStyle
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.OutlinedButton
@@ -486,18 +487,12 @@ private fun ServerStep(
                 { Icon(PopoIcons.Server, null, modifier = Modifier.padding(start = 10.dp), tint = colors.primaryLighten) }
             } else null,
             placeholder = "http://192.168.50.11:8080",
-            keyboardType = androidx.compose.ui.text.input.KeyboardType.Uri,
+            address = true,
+            editorStatus = if (RommTheme.isPopo) null else ({ ServerStatus(state.probe, compact = true) }),
             modifier = Modifier.widthIn(max = if (RommTheme.isPopo) 520.dp else Dp.Infinity).fillMaxWidth().focusRequester(fr),
         )
         Spacer(Modifier.height(12.dp))
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            when (val p = state.probe) {
-                ProbeState.Idle -> if (!guided) Text(stringResource(R.string.ob_server_idle), color = colors.onSurfaceMuted)
-                ProbeState.Probing -> { CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp); Spacer(Modifier.width(8.dp)); Text(stringResource(R.string.ob_server_probing), color = colors.onSurfaceMuted) }
-                is ProbeState.Ok -> { Icon(Icons.Rounded.CheckCircle, null, tint = colors.green); Spacer(Modifier.width(8.dp)); Text(stringResource(R.string.ob_server_ok, p.version ?: "?", p.url)) }
-                is ProbeState.Error -> { Icon(Icons.Rounded.Error, null, tint = colors.red); Spacer(Modifier.width(8.dp)); Text(p.message, color = colors.red) }
-            }
-        }
+        if (!guided || state.probe !is ProbeState.Idle) ServerStatus(state.probe)
         Spacer(Modifier.height(8.dp))
         TextButton(onClick = { advanced = true }, shape = stepButtonShape(), modifier = Modifier.gamepadFocusRing(stepButtonShape())) {
             Text(stringResource(R.string.ob_server_advanced))
@@ -517,6 +512,34 @@ private fun ServerStep(
         AdvancedServerDialog(state, onDismiss = { advanced = false }) { id, secret, insecure ->
             onAdvanced(id, secret, insecure); advanced = false
         }
+    }
+}
+
+/** Keep the probe visible even when the editor covers the original field. */
+@Composable
+private fun ServerStatus(probe: ProbeState, compact: Boolean = false) {
+    val colors = RommTheme.colors
+    val message = when (probe) {
+        ProbeState.Idle -> stringResource(R.string.ob_server_idle)
+        ProbeState.Probing -> stringResource(R.string.ob_server_probing)
+        is ProbeState.Ok -> stringResource(R.string.ob_server_ok, probe.version ?: "?", probe.url)
+        is ProbeState.Error -> probe.message
+    }
+    val size = if (compact) 15.dp else 22.dp
+    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(if (compact) 4.dp else 8.dp)) {
+        when (probe) {
+            ProbeState.Idle -> Unit
+            ProbeState.Probing -> CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp)
+            is ProbeState.Ok -> Icon(Icons.Rounded.CheckCircle, null, Modifier.size(size), tint = colors.green)
+            is ProbeState.Error -> Icon(Icons.Rounded.Error, null, Modifier.size(size), tint = colors.red)
+        }
+        Text(message, style = if (compact) MaterialTheme.typography.bodySmall else LocalTextStyle.current,
+            maxLines = if (compact) 1 else Int.MAX_VALUE, overflow = TextOverflow.Ellipsis,
+            color = when (probe) {
+                is ProbeState.Ok -> colors.onSurface
+                is ProbeState.Error -> colors.red
+                else -> colors.onSurfaceMuted
+            })
     }
 }
 

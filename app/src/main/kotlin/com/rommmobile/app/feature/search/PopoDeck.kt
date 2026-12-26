@@ -10,10 +10,18 @@ internal data class DeckKey(val command: String, val x: Int, val units: Int) {
 
 internal enum class DeckPage { LETTERS, NUMBERS, SYMBOLS }
 
-internal fun deckRows(page: DeckPage): List<List<DeckKey>> {
+/** A prefilled scheme and LAN IPs put digits, dots and the port separator one tap away. */
+internal fun addressPage(address: String): DeckPage {
+    val host = address.substringAfter("://")
+    return if (address == "http://" || host.firstOrNull()?.isDigit() == true) DeckPage.NUMBERS else DeckPage.LETTERS
+}
+
+internal fun deckRows(page: DeckPage, address: Boolean = false): List<List<DeckKey>> {
     val rows = when (page) {
         DeckPage.LETTERS -> listOf("qwertyuiop", "asdfghjkl", "zxcvbnm")
-        DeckPage.NUMBERS -> listOf("1234567890", "àèéìòù-'.", "&!?:/+@")
+        // Put the most frequent URL separators together, directly below the digits.
+        DeckPage.NUMBERS -> if (address) listOf("1234567890", "-@'.:/+?&", "àèéìòù!")
+            else listOf("1234567890", "àèéìòù-'.", "&!?:/+@")
         DeckPage.SYMBOLS -> listOf("[](){}<>#%", "=_,;£€$°*", "\\|~^\"`…")
     }
     fun chars(s: String) = s.mapIndexed { i, c -> DeckKey(c.toString(), 10 - s.length + i * 2, 2) }

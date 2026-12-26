@@ -27,7 +27,7 @@ On first launch the app asks which one you want. You can switch at any time in *
 | Launch | Straight to your games | Terminal, then an intro video, on every launch |
 | Theme | Dark, light or same as the system | Its own: pixel art, neon and animated characters |
 | App icon | Original | Alternate |
-| Typing | Android keyboard; the gamepad one when searching inside a folder | On-screen keyboard made for the gamepad |
+| Typing | Built-in keyboard for gamepad and touch | Same controls with a pixel art keyboard |
 
 "Oltre il Blackwall" is Italian for "beyond the Blackwall". On the terminal press START to begin; during the video, A skips it. On the other side you meet Popo and Johnny Silverpaw, a cat with a chrome paw who also shows up as an engram and always has something to say. He never learned insult swordfighting, but he is working on it.
 
@@ -115,7 +115,7 @@ Stack: Kotlin 2.3, Jetpack Compose, Hilt, Room, Paging 3, DataStore, Coil 3, OkH
 
 ## Status
 
-Version **1.0.8**, under active development. The library, installed games, downloads, folder mapping, firmware, gamepad navigation and both looks are available. Writing `gamelist.xml` for the frontend and syncing collections and save files are still planned.
+Version **1.0.9**, under active development. The library, installed games, downloads, folder mapping, firmware, gamepad navigation and a built-in keyboard are available in both looks. Writing `gamelist.xml` for the frontend and syncing collections and save files are still planned.
 
 Bug reports and ideas: open an issue on this repository. If you see a three-headed monkey behind you, attach a screenshot.
 

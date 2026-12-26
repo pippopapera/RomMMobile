@@ -202,11 +202,11 @@ fun SettingsScreen(
     when (dialog) {
         "server" -> {
             var err by remember { mutableStateOf<String?>(null) }
-            TextInputDialog(stringResource(R.string.settings_server_lan), server.baseUrl.orEmpty(), error = err, onDismiss = { dialog = null }) { v ->
+            TextInputDialog(stringResource(R.string.settings_server_lan), server.baseUrl.orEmpty(), address = true, error = err, onDismiss = { dialog = null }) { v ->
                 vm.changeServer(v) { e -> if (e == null) dialog = null else err = e.userMessage(context) }
             }
         }
-        "remote" -> TextInputDialog(stringResource(R.string.settings_server_remote), server.remoteUrl.orEmpty(), hint = "https://romm.example.com", onDismiss = { dialog = null }) { vm.setRemoteUrl(it.ifBlank { null }); dialog = null }
+        "remote" -> TextInputDialog(stringResource(R.string.settings_server_remote), server.remoteUrl.orEmpty(), address = true, hint = "https://romm.example.com", onDismiss = { dialog = null }) { vm.setRemoteUrl(it.ifBlank { null }); dialog = null }
         "cf" -> CloudflareDialog(server.cfClientId.orEmpty(), server.cfClientSecret.orEmpty(), onDismiss = { dialog = null }) { id, secret -> vm.setCloudflare(id.ifBlank { null }, secret.ifBlank { null }); dialog = null }
         "logout" -> RommDialog(onDismissRequest = { dialog = null }, title = stringResource(R.string.settings_logout_title), confirmText = stringResource(R.string.action_logout), onConfirm = { dialog = null; vm.logout(); onLoggedOut() }, destructive = true, focusConfirm = false) {
             Text(stringResource(R.string.settings_logout_body))
@@ -263,6 +263,7 @@ fun TextInputDialog(
     onDismiss: () -> Unit,
     hint: String? = null,
     error: String? = null,
+    address: Boolean = false,
     onConfirm: (String) -> Unit,
 ) {
     var value by remember { mutableStateOf(initial) }
@@ -272,6 +273,7 @@ fun TextInputDialog(
             onValueChange = { value = it },
             title = title,
             placeholder = hint,
+            address = address,
             error = error,
             modifier = Modifier.fillMaxWidth(),
         )
