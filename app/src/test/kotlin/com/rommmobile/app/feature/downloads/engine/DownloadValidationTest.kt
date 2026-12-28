@@ -104,6 +104,16 @@ class DownloadValidationTest {
         }
     }
 
+    @Test fun rejectZipMembersThatResolveToTheSameFile() {
+        val gateway = DirectFileGateway(StorageRoot.Direct(folder.root.path))
+        val dir = folder.newFolder("roms")
+        val archive = zip("Disc/track.bin" to "first", "Disc\\track.bin" to "second")
+        rejected("invalid_archive") {
+            runBlocking { Extractor(gateway).extractZip(archive, dir.name, ".romm-test.tmp", { false }, {}) }
+        }
+        assertThat(dir.list()!!.toList()).isEmpty()
+    }
+
     @Test fun emptySevenZExtractionCannotBeMarkedComplete() {
         val gateway = DirectFileGateway(StorageRoot.Direct(folder.root.path))
         val dir = folder.newFolder("gba")

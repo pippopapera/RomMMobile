@@ -31,8 +31,7 @@ internal fun checkDownloadedFile(file: File, kind: DownloadKind, name: String) {
     }
     if (!Extractor.isZip(name)) return
 
-    // ZipInputStream silently returns no entries on arbitrary bytes and accepts a missing
-    // central directory. Validate the structure even when keeping an arcade or BIOS ZIP.
+    // Require a central directory even when keeping an arcade or BIOS ZIP.
     // Only read a byte of the first useful member here. Don't decompress every disc twice.
     val readable = try {
         ZipFile(file, Charsets.ISO_8859_1).use { archive ->
