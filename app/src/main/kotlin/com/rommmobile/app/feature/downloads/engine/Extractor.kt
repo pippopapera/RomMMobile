@@ -4,13 +4,12 @@ import com.rommmobile.app.core.storage.FileGateway
 import com.rommmobile.app.core.storage.StagingDirectory
 import kotlinx.coroutines.ensureActive
 import org.apache.commons.compress.archivers.sevenz.SevenZFile
-import java.io.BufferedInputStream
 import java.io.File
-import java.io.FileInputStream
-import java.io.FilterInputStream
 import java.io.IOException
-import java.io.InputStream
-import java.util.zip.ZipInputStream
+import java.util.zip.CRC32
+import java.util.zip.CheckedInputStream
+import java.util.zip.ZipException
+import java.util.zip.ZipFile
 import kotlin.coroutines.coroutineContext
 
 /**
@@ -46,23 +45,45 @@ class Extractor(
         }
     }
 
-    /** [onProgress] receives bytes consumed from the archive file (0..archive.length()). */
+    /** [onProgress] estimates compressed bytes consumed, bounded by the archive length. */
     suspend fun extractZip(archive: File, relDir: String, stagingName: String, abort: () -> Boolean, onProgress: (Long) -> Unit): Result {
         return staged(relDir, stagingName) { staging, lease ->
-            val counting = CountingInputStream(BufferedInputStream(FileInputStream(archive), 1 shl 18))
             val top = LinkedHashSet<String>()
+            val files = HashSet<String>()
+            val length = archive.length()
+            var compressed = 0L
             var written = 0L
-            ZipInputStream(counting).use { zip ->
+            // RomM streams STORED members with trailing data descriptors. ZipInputStream
+            // can't delimit them, but the completed download has a central directory.
+            val directory = try {
+                ZipFile(archive)
+            } catch (_: ZipException) {
+                throw InvalidDownload("invalid_archive")
+            }
+            directory.use { zip ->
                 val buffer = ByteArray(1 shl 18)
-                while (true) {
+                for (entry in zip.entries()) {
                     coroutineContext.ensureActive()
                     if (abort()) throw Aborted()
-                    val entry = zip.nextEntry ?: break
+                    val start = compressed
+                    compressed += entry.compressedSize
                     val name = archiveMemberName(entry.name) ?: continue
-                    if (entry.isDirectory) { gateway.ensureDir(joinRel(staging, name)); top += name.substringBefore('/'); continue }
                     top += name.substringBefore('/')
-                    written += writeMember(staging, name, buffer, zip::read, abort) { onProgress(counting.count) }
-                    zip.closeEntry()
+                    if (entry.isDirectory) { gateway.ensureDir(joinRel(staging, name)); continue }
+                    if (!files.add(name)) throw InvalidDownload("invalid_archive")
+
+                    // ZipFile entry streams don't necessarily check the CRC. Verify each
+                    // member while copying, before any of the staged files can be published.
+                    val stream = zip.getInputStream(entry) ?: throw InvalidDownload("invalid_archive")
+                    CheckedInputStream(stream, CRC32()).use { input ->
+                        val size = writeMember(staging, name, buffer, input::read, abort, entry.size) { copied ->
+                            val fraction = copied.toDouble() / entry.size
+                            onProgress((start + fraction * entry.compressedSize).toLong().coerceAtMost(length))
+                        }
+                        if (size != entry.size || input.checksum.value != entry.crc)
+                            throw InvalidDownload("invalid_archive")
+                        written += size
+                    }
                 }
             }
             finish(relDir, staging, top.toList(), written, lease, abort)
@@ -97,7 +118,8 @@ class Extractor(
         buffer: ByteArray,
         read: (ByteArray) -> Int,
         abort: () -> Boolean,
-        tick: () -> Unit,
+        maxSize: Long = Long.MAX_VALUE,
+        tick: (Long) -> Unit,
     ): Long {
         val parent = name.substringBeforeLast('/', "")
         val file = name.substringAfterLast('/')
@@ -109,13 +131,14 @@ class Extractor(
             while (true) {
                 val n = read(buffer)
                 if (n < 0) break
+                if (n > maxSize - total) throw InvalidDownload("invalid_archive")
                 out.write(buffer, 0, n)
                 total += n
                 if (total - lastTick > (1L shl 20)) {
                     lastTick = total
                     coroutineContext.ensureActive()
                     if (abort()) throw Aborted()
-                    tick()
+                    tick(total)
                 }
             }
             out.flush()
@@ -169,13 +192,6 @@ class Extractor(
         a.isEmpty() -> b
         b.isEmpty() -> a
         else -> "$a/$b"
-    }
-
-    private class CountingInputStream(input: InputStream) : FilterInputStream(input) {
-        @Volatile var count = 0L
-        override fun read(): Int = super.read().also { if (it >= 0) count++ }
-        override fun read(b: ByteArray, off: Int, len: Int): Int = super.read(b, off, len).also { if (it > 0) count += it }
-        override fun skip(n: Long): Long = super.skip(n).also { count += it }
     }
 
     companion object {

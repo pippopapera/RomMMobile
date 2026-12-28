@@ -111,7 +111,7 @@ PENDING -> DOWNLOADING -> VERIFYING -> [EXTRACTING] -> MOVING -> COMPLETED
 - Free-space check before starting, taking into account that an extraction temporarily needs 2–3 times the size of the archive.
 - Real cancellation: `call.cancel()` and deletion of the `.part`.
 - Allow up to eight retries for connection failures and three for other retryable errors. Wait 2 seconds, then 8, then 30 between attempts. Unexpected HTML and invalid archive validation errors stop the transfer without automatic retries.
-- Extraction: **streaming** with `ZipInputStream`/`SevenZFile` directly onto the `FileGateway`, never loading into memory (their crashes on large zips came from there); internal subfolders preserved.
+- Extraction streams each member through `ZipFile` or `SevenZFile` to the `FileGateway`, preserving subfolders. ZIP extraction uses the central directory for member sizes and checks each file’s length and CRC before publishing.
 - The "extract automatically" setting is on by default for `.zip`, **off for `.7z`** (ES-DE and RetroArch read `.7z` natively: it is often better to leave it intact).
 
 ### 5.3 UI updates

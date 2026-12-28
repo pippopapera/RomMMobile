@@ -111,7 +111,7 @@ PENDING -> DOWNLOADING -> VERIFYING -> [EXTRACTING] -> MOVING -> COMPLETED
 - Controllo spazio libero prima di iniziare, tenendo conto che un'estrazione richiede transitoriamente 2–3 volte la dimensione dell'archivio.
 - Annullamento vero: `call.cancel()` e cancellazione del `.part`.
 - Prevedere fino a otto nuovi tentativi per problemi di connessione e tre per gli altri errori recuperabili. Attendere 2 secondi, poi 8 e infine 30 fra i tentativi. Le pagine HTML inattese e gli archivi respinti dalla verifica interrompono il download senza riprova automatica.
-- Estrazione: **streaming** con `ZipInputStream`/`SevenZFile` direttamente sul `FileGateway`, mai caricando in memoria (i loro crash su zip grossi nascevano da lì); sottocartelle interne preservate.
+- L’estrazione trasferisce ogni file in streaming tramite `ZipFile` o `SevenZFile` al `FileGateway`, mantenendo le sottocartelle. Per gli ZIP legge le dimensioni dalla directory centrale e verifica la lunghezza e il CRC di ogni file prima della pubblicazione.
 - Impostazione "estrai automaticamente" attiva di default per `.zip`, **disattiva per `.7z`** (ES-DE e RetroArch leggono `.7z` nativamente: spesso conviene lasciarlo intero).
 
 ### 5.3 Aggiornamento UI
